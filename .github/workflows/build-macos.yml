@@ -3,6 +3,8 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
@@ -36,3 +38,11 @@ jobs:
         with:
           name: Barometer-XL-macOS-${{ github.run_number }}
           path: dist/*.zip
+      - name: Publish as a release (downloadable without login)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
+          make_latest: true
+          files: dist/*.zip
