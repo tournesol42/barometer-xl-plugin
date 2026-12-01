@@ -49,6 +49,7 @@ struct StutCmd { bool on = false, exact = false, resume = false; double size = 0
 
 struct VoiceStatus {
     double phase[2] = { 0, 0 }, rate[2] = { 1, 1 }, inPk = 0, outPk = 0, loop[2] = { 0, 0 }, env = -1; bool gate = false;
+    double recRamp = 0, tapePk = 0;   // diagnostics: record envelope, loudest sample on tape L inside the loop
     bool ovReady = false;
 };
 

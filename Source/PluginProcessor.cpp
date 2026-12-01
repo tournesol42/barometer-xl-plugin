@@ -85,6 +85,8 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             if (sends[v] > 0) sendBuf.addFrom(c, 0, vbuf, c, 0, n, (float)sends[v]);
         }
         vui[v].phase = (float)voices[v]->status.phase[0];
+        vui[v].tape = (float)voices[v]->status.tapePk; vui[v].recRamp = (float)voices[v]->status.recRamp;
+        vui[v].out = std::max(vui[v].out.load(), vbuf.getMagnitude(0, 0, n));
         vui[v].playing = playing[v]; vui[v].rec = recording[v];
     }
     delay->process(sendBuf.getReadPointer(0), sendBuf.getReadPointer(1), dlyOut.getWritePointer(0), dlyOut.getWritePointer(1), n);

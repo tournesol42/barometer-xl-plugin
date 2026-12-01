@@ -45,7 +45,7 @@ void BarometerEditor::timerCallback() {
     o->setProperty("in", proc.inPeak.exchange(0.f)); o->setProperty("out", proc.outPeak.exchange(0.f));
     juce::Array<juce::var> vs;
     for (auto& v : proc.vui) { juce::DynamicObject::Ptr x = new juce::DynamicObject(); x->setProperty("ph", v.phase.load()); x->setProperty("le", v.loopE.load());
-        x->setProperty("p", v.playing.load()); x->setProperty("r", v.rec.load()); vs.add(juce::var(x.get())); }
+        x->setProperty("p", v.playing.load()); x->setProperty("tape", v.tape.load()); x->setProperty("rr", v.recRamp.load()); x->setProperty("vo", v.out.exchange(0.f)); x->setProperty("r", v.rec.load()); vs.add(juce::var(x.get())); }
     o->setProperty("voices", vs);
     web->emitEventIfBrowserIsVisible("status", juce::var(o.get()));
 #else

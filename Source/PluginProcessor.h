@@ -41,7 +41,7 @@ public:
     std::atomic<double> hostBpm{ 0 }, hostPpq{ 0 }; std::atomic<bool> hostPlaying{ false };
     std::atomic<float> inPeak{ 0 }, outPeak{ 0 };   // max since the UI last read them (UI resets to 0)
     std::atomic<bool> monitorOn{ true };
-    struct VoiceUi { std::atomic<float> phase{ 0 }, loopE{ 8 }; std::atomic<bool> playing{ false }, rec{ false }; };
+    struct VoiceUi { std::atomic<float> phase{ 0 }, loopE{ 8 }, tape{ 0 }, recRamp{ 0 }, out{ 0 }; std::atomic<bool> playing{ false }, rec{ false }; };
     VoiceUi vui[4];
     static constexpr int kStateVersion = 1;
 

@@ -50,7 +50,7 @@ for (let v = 0; v < 4; v++) {
     <span class="dlab" style="margin-left:8px">RATE</span>${RATES.map(x => `<div class="b" data-rate="${x}">${x}</div>`).join('')}
     <span class="dlab" style="margin-left:8px">LOOP</span>${[2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
     <span class="dlab" style="margin-left:8px">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
-    <div class="bar"><i></i></div></div>`);
+    <div class="bar"><i></i></div><span class="mono diag" style="width:230px"></span></div>`);
   r.querySelector('[data-k=play]').onpointerdown = () => { st[v].p = !st[v].p; send(C.PLAY, v, st[v].p ? 1 : 0); };
   r.querySelector('[data-k=rec]').onpointerdown = () => { st[v].r = !st[v].r; send(C.REC, v, st[v].r ? 1 : 0); };
   r.querySelector('[data-k=clr]').onpointerdown = () => send(C.CLEAR, v);
@@ -90,6 +90,8 @@ if (be) be.addEventListener('status', s => {
   document.querySelectorAll('#voices .row').forEach((r, v) => {
     const x = s.voices[v]; r.querySelector('.bar i').style.left = Math.min(100, x.ph / x.le * 100) + '%';
     r.querySelector('[data-k=play]').classList.toggle('on', x.p); r.querySelector('[data-k=rec]').classList.toggle('on', x.r);
+    const dB = a => a > 1e-5 ? (20 * Math.log10(a)).toFixed(0) : '−∞';
+    r.querySelector('.diag').textContent = `TAPE ${dB(x.tape)} · OUT ${dB(x.vo)} · ${x.rr > 0.5 ? 'WRITING' : 'not writing'} · ${(+x.ph).toFixed(1)}s`;
   });
 });
 </script></body></html>
