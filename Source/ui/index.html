@@ -24,7 +24,9 @@
   <div class="sub">PLUGIN · SESSION 1 TEST PAGE — engine, audio in/out, host transport. The full interface comes in the next sessions.</div>
   <div class="card">
     <div class="row"><span class="dlab">HOST</span><span class="mono" id="host">—</span>
-      <span class="dlab" style="margin-left:18px">IN</span><div class="meter"><i id="mi"></i></div><span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div></div>
+      <span class="dlab" style="margin-left:18px">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:56px">−∞</span>
+      <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:56px">−∞</span>
+      <div class="b on" id="mon" style="margin-left:10px">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
   </div>
   <div class="card" id="voices"></div>
   <div class="card">
@@ -38,7 +40,7 @@
 <script>
 const be = window.__JUCE__ && window.__JUCE__.backend;
 const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
-const C = { PLAY: 1, REC: 2, CLEAR: 3, RATE: 4, SEND: 5, LOOP: 6, DLY_TIME: 7, DLY_FB: 8, DLY_ENGINE: 9, DLY_OTIS_RATE: 10 };
+const C = { PLAY: 1, REC: 2, CLEAR: 3, RATE: 4, SEND: 5, LOOP: 6, DLY_TIME: 7, DLY_FB: 8, DLY_ENGINE: 9, DLY_OTIS_RATE: 10, MON: 11 };
 const st = [0, 1, 2, 3].map(() => ({ p: false, r: false, rate: 1, len: 8 }));
 const RATES = [-2, -1, -0.5, 0.5, 1, 2];
 const el = (h) => { const d = document.createElement('div'); d.innerHTML = h.trim(); return d.firstChild; };
@@ -57,7 +59,10 @@ for (let v = 0; v < 4; v++) {
   r.querySelector('[data-k=send]').oninput = e => send(C.SEND, v, +e.target.value);
   document.getElementById('voices').appendChild(r);
 }
-let otis = true, sp = 0;
+let otis = true, sp = 0, mon = true;
+const monB = document.getElementById('mon'), monL = document.getElementById('monl');
+const sendMon = () => send(C.MON, 0, mon ? 1 : 0, +monL.value);
+monB.onpointerdown = () => { mon = !mon; monB.classList.toggle('on', mon); sendMon(); }; monL.oninput = sendMon;
 document.getElementById('eng').onpointerdown = () => { otis = !otis; send(C.DLY_ENGINE, 0, otis ? 1 : 0); ui(); };
 const dt = document.getElementById('dt'), dfb = document.getElementById('dfb');
 dt.oninput = () => { send(C.DLY_TIME, 0, +dt.value, +dt.value * 1.333); document.getElementById('dtv').textContent = (+dt.value).toFixed(3) + ' s'; };
@@ -73,9 +78,15 @@ function ui() {
   osp.querySelectorAll('.b').forEach(b => b.classList.toggle('on', +b.dataset.s === sp));
 }
 ui();
+const M = {};
 if (be) be.addEventListener('status', s => {
   document.getElementById('host').textContent = `${s.playing ? 'PLAYING' : 'STOPPED'} · ${(+s.bpm).toFixed(2)} BPM · beat ${(+s.ppq).toFixed(2)} · bar ${Math.floor(s.ppq / 4) + 1}`;
-  document.getElementById('mi').style.width = Math.min(100, s.in * 100) + '%'; document.getElementById('mo').style.width = Math.min(100, s.out * 100) + '%';
+  // dB meters (−60 … 0 dBFS), peak since the last frame with a short fall-off
+  for (const [k, id] of [['in', 'mi'], ['out', 'mo']]) {
+    const db = s[k] > 1e-6 ? 20 * Math.log10(s[k]) : -120; M[k] = Math.max(db, (M[k] ?? -120) - 1.2);
+    document.getElementById(id).style.width = Math.max(0, Math.min(100, (M[k] + 60) / 60 * 100)) + '%';
+    document.getElementById(id + 'd').textContent = M[k] < -90 ? '−∞' : M[k].toFixed(1) + ' dB';
+  }
   document.querySelectorAll('#voices .row').forEach((r, v) => {
     const x = s.voices[v]; r.querySelector('.bar i').style.left = Math.min(100, x.ph / x.le * 100) + '%';
     r.querySelector('[data-k=play]').classList.toggle('on', x.p); r.querySelector('[data-k=rec]').classList.toggle('on', x.r);

@@ -42,7 +42,7 @@ void BarometerEditor::timerCallback() {
 #if BXL_WEB_UI
     juce::DynamicObject::Ptr o = new juce::DynamicObject();
     o->setProperty("bpm", proc.hostBpm.load()); o->setProperty("ppq", proc.hostPpq.load()); o->setProperty("playing", proc.hostPlaying.load());
-    o->setProperty("in", proc.inPeak.load()); o->setProperty("out", proc.outPeak.load());
+    o->setProperty("in", proc.inPeak.exchange(0.f)); o->setProperty("out", proc.outPeak.exchange(0.f));
     juce::Array<juce::var> vs;
     for (auto& v : proc.vui) { juce::DynamicObject::Ptr x = new juce::DynamicObject(); x->setProperty("ph", v.phase.load()); x->setProperty("le", v.loopE.load());
         x->setProperty("p", v.playing.load()); x->setProperty("r", v.rec.load()); vs.add(juce::var(x.get())); }

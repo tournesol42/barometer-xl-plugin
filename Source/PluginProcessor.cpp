@@ -50,6 +50,7 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_DLY_TIME: { const double s[2] = { c.a, c.b }; delay->time(s, 0); const double l[2] = { c.a, c.b }; delay->otis(l, nullptr, -1); break; }
         case C_DLY_FB: delay->fb(c.a, c.b); break;
         case C_DLY_ENGINE: delay->engine(c.a != 0); break;
+        case C_MON: monOn = c.a != 0; monLvl = c.b; monitorOn = monOn; break;
         case C_DLY_OTIS_RATE: { const double r[2] = { c.a, c.a }; delay->otis(nullptr, r, -1); break; }
         default: break;
     }
@@ -88,8 +89,12 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     delay->process(sendBuf.getReadPointer(0), sendBuf.getReadPointer(1), dlyOut.getWritePointer(0), dlyOut.getWritePointer(1), n);
     for (int c = 0; c < 2; c++) buffer.addFrom(c, 0, dlyOut, c, 0, n);
-    inPeak = std::max(inPeak.load() * 0.9f, ip);
-    outPeak = std::max(outPeak.load() * 0.9f, buffer.getMagnitude(0, n));
+    // MONITOR: the live input straight to the output (as in the browser version), level-smoothed
+    const float mt = monOn ? (float)monLvl : 0.f;
+    if (mt > 0 || monG > 1e-4f) { buffer.addFromWithRamp(0, 0, in.getReadPointer(0), n, monG, mt); buffer.addFromWithRamp(1, 0, in.getReadPointer(1), n, monG, mt); }
+    monG = mt;
+    inPeak = std::max(inPeak.load(), ip);
+    outPeak = std::max(outPeak.load(), std::max(buffer.getMagnitude(0, 0, n), buffer.getMagnitude(1, 0, n)));
 }
 
 // State: versioned from the start, so sets saved with this build still open after updates
