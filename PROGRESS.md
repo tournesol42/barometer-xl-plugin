@@ -13,9 +13,18 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Test page in the WebView (play/rec/clear/rate/loop/send per voice, delay engine/time/feedback/speed, host transport, meters).
 - Headless smoke test (Linux): record → playback → delay tail OK.
 
+## Session 2 — 2026-12-02 ✔
+- `ctl/Controller` = the browser main thread's voice logic, 1:1: params (12, same ranges/curves), tape commands
+  F R + − ! $ 1 P L M S E (S/E held), rate keys, PLAY, REC (FREE toggle; QUANT punch in/out on bar lines; first take on
+  an empty tape sets the loop to the nearest whole bars), threshold rec (hold REC 2 s), ENV, CLEAR (hold 1 s), DIV,
+  random sub-loops (L, DIV-snapped on bar loops), gestures FREE (ms) + QUANT (ticks, whole bars), QUANT action queue.
+- Host clock: 24-PPQN ticks from Ableton's position, each at its exact sample (engine runs in ≤128-sample chunks split
+  on ticks). Host play/stop = MIDI Start/Stop (QUANT: lanes restart from loop start / stop). Replaces IAC.
+- Improvement over the browser: a QUANT first take is exactly N bars at the host tempo (browser measured ≈3.992 s).
+- Headless smoke test: 19 checks (FREE/QUANT rec, commands, clear, gestures, threshold) pass.
+- Test page v2: 4 lanes with every session-2 control, parameters, keyboard like the browser, QUANT, host display.
+
 ## Next
-- Session 2: controller part 1 — voice parameters (PARAMS), tape commands (F R + − ! $ 1 P L M S E), threshold
-  recording, envelope, gestures (FREE + QUANT), host clock in 24-PPQN ticks replacing IAC.
 - Session 3: STOCHASTIC mode (playground, steps, sequencing).
 - Session 4: CLOCK mode (commands, quantize, stretch pitch, J+I combo).
 - Session 5: delay controller (divisions, free, snapshots, gestures, Otis scale/speed/MIDI fader, page 2).

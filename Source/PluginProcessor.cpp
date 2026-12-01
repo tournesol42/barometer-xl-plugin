@@ -17,15 +17,16 @@ void BarometerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     // the engine is rebuilt only when the sample rate changes (the tapes survive transport / buffer-size changes)
     if (!delay || sampleRate != sr) {
         sr = sampleRate;
-        for (int v = 0; v < NV; v++) {
-            voices[v] = std::make_unique<bxl::TapeVoice>(sr, 0x9E3779B97F4A7C15ull + (uint64_t)v * 7919);
-            voices[v]->loop(0, 8);
-            voices[v]->param(bxl::TapeVoice::P::pre, 0.7);
-        }
+        bxl::TapeVoice* raw[NVX];
+        for (int v = 0; v < NVX; v++) { voices[v] = std::make_unique<bxl::TapeVoice>(sr, 0x9E3779B97F4A7C15ull + (uint64_t)v * 7919); raw[v] = voices[v].get(); }
+        ctl = std::make_unique<bxl::Controller>(sr);
+        ctl->attach(raw);
+        for (int v = 0; v < NVX; v++) voices[v]->onThrHit = [this, v](double pre) { ctl->onThrHit(v, pre); };
         delay = std::make_unique<bxl::DelayEngine>(sr);
         delay->engine(true);
         const double len[2] = { 0.375, 0.5 }, rate[2] = { 1, 1 };
         delay->otis(len, rate, 0.1);
+        lastTick = INT32_MIN;
     }
     maxBlock = samplesPerBlock;
     inBuf.setSize(2, samplesPerBlock); vbuf.setSize(2, samplesPerBlock); sendBuf.setSize(2, samplesPerBlock); dlyOut.setSize(2, samplesPerBlock);
@@ -38,19 +39,27 @@ void BarometerProcessor::push(const Cmd& c) {
 }
 
 void BarometerProcessor::apply(const Cmd& c) {
-    using P = bxl::TapeVoice::P;
-    const int v = juce::jlimit(0, NV - 1, c.voice); auto& vo = *voices[v];
+    const int v = juce::jlimit(0, NVX - 1, c.voice); auto& C = *ctl;
     switch (c.type) {
-        case C_PLAY: playing[v] = c.a != 0; vo.param(P::playing, playing[v]); break;
-        case C_REC: recording[v] = c.a != 0; vo.param(P::rec, recording[v]); break;
-        case C_CLEAR: vo.clear(); break;
-        case C_RATE: vo.setRate(-1, c.a, c.b); break;
+        case C_ACTION: { bxl::Action a; a.k = (char)(int)c.a; a.up = c.b != 0; C.userAction(v, a); break; }
+        case C_RATEKEY: { bxl::Action a; a.k = 0; a.r = (int)c.a; C.userAction(v, a); break; }
+        case C_PLAY_TOGGLE: C.togglePlay(v); break;
+        case C_REC_DOWN: C.recDown(v); break;
+        case C_REC_UP: C.recUp(v); break;
+        case C_CLR_DOWN: C.clearDown(v); break;
+        case C_CLR_UP: C.clearUp(v); break;
+        case C_ENV: C.toggleEnv(v); break;
+        case C_GREC: C.toggleGestRec(v); break;
+        case C_GPLAY: C.toggleGestPlay(v); break;
+        case C_DIV: C.cycleDiv(v, (int)c.a); break;
+        case C_PARAM: C.setParam(v, (int)c.a, c.b); break;
+        case C_SETLOOP: C.setLoop(v, c.a, c.b); break;
+        case C_QUANT: C.setQuant(c.a != 0); break;
         case C_SEND: sends[v] = c.a; break;
-        case C_LOOP: vo.loop(c.a, c.b); vui[v].loopE = (float)c.b; break;
+        case C_MON: monOn = c.a != 0; monLvl = c.b; break;
         case C_DLY_TIME: { const double s[2] = { c.a, c.b }; delay->time(s, 0); const double l[2] = { c.a, c.b }; delay->otis(l, nullptr, -1); break; }
         case C_DLY_FB: delay->fb(c.a, c.b); break;
         case C_DLY_ENGINE: delay->engine(c.a != 0); break;
-        case C_MON: monOn = c.a != 0; monLvl = c.b; monitorOn = monOn; break;
         case C_DLY_OTIS_RATE: { const double r[2] = { c.a, c.a }; delay->otis(nullptr, r, -1); break; }
         default: break;
     }
@@ -59,56 +68,97 @@ void BarometerProcessor::apply(const Cmd& c) {
 void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     juce::ScopedNoDenormals nd;
     const int n = buffer.getNumSamples();
+    if (n > vbuf.getNumSamples()) { inBuf.setSize(2, n, false, false, true); vbuf.setSize(2, n, false, false, true); sendBuf.setSize(2, n, false, false, true); dlyOut.setSize(2, n, false, false, true); }
+    auto& C = *ctl;
+    C.update((double)sampleClock / sr * 1000);
     { int s1, n1, s2, n2; fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
       for (int i = 0; i < n1; i++) apply(cmds[(size_t)(s1 + i)]);
       for (int i = 0; i < n2; i++) apply(cmds[(size_t)(s2 + i)]);
       fifo.finishedRead(n1 + n2); }
 
+    // host transport → controller clock (24 PPQN ticks, at their exact sample)
+    bool playing = false; double bpm = 0, ppq = 0; bool hasPpq = false;
     if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) {
-        if (auto b = pos->getBpm()) hostBpm = *b;
-        if (auto q = pos->getPpqPosition()) hostPpq = *q;
-        hostPlaying = pos->getIsPlaying();
+        if (auto b = pos->getBpm()) bpm = *b;
+        if (auto q = pos->getPpqPosition()) { ppq = *q; hasPpq = true; }
+        playing = pos->getIsPlaying();
     }
-    if (n > vbuf.getNumSamples()) { inBuf.setSize(2, n, false, false, true); vbuf.setSize(2, n, false, false, true); sendBuf.setSize(2, n, false, false, true); dlyOut.setSize(2, n, false, false, true); }
+    C.hostState(playing && hasPpq, bpm);
+    const double tickF = ppq * bxl::PPQN, ticksPerSample = (bpm > 0 ? bpm : 120) / 60.0 * bxl::PPQN / sr;
+    int nextTick = (int)std::ceil(tickF - 1e-7);
+    if (playing && hasPpq && nextTick <= lastTick && nextTick > lastTick - 2) nextTick = lastTick + 1;   // never fire a tick twice
+    auto tickOffset = [&](int k) { return (int)std::floor((k - tickF) / ticksPerSample + 1e-7); };
 
     const float* inL = buffer.getReadPointer(0);
     const float* inR = getTotalNumInputChannels() > 1 ? buffer.getReadPointer(1) : inL;
     float ip = 0; for (int i = 0; i < n; i++) ip = std::max({ ip, std::abs(inL[i]), std::abs(inR[i]) });
-    // copy the input: the voices write their output into the same buffer afterwards
-    auto& in = inBuf; in.copyFrom(0, 0, inL, n); in.copyFrom(1, 0, inR, n);
-    sendBuf.clear(0, n);
-    buffer.clear();
-    for (int v = 0; v < NV; v++) {
-        voices[v]->process(in.getReadPointer(0), in.getReadPointer(1), vbuf.getWritePointer(0), vbuf.getWritePointer(1), n);
-        for (int c = 0; c < 2; c++) {
-            buffer.addFrom(c, 0, vbuf, c, 0, n);
-            if (sends[v] > 0) sendBuf.addFrom(c, 0, vbuf, c, 0, n, (float)sends[v]);
+    inBuf.copyFrom(0, 0, inL, n); inBuf.copyFrom(1, 0, inR, n);
+    sendBuf.clear(0, n); buffer.clear();
+
+    int pos = 0;
+    while (pos < n) {
+        if (playing && hasPpq) while (tickOffset(nextTick) <= pos) { C.update((double)(sampleClock + pos) / sr * 1000); C.clockTick(nextTick); lastTick = nextTick; nextTick++; }
+        int chunk = std::min(n - pos, 128);
+        if (playing && hasPpq) { const int to = tickOffset(nextTick); if (to > pos) chunk = std::min(chunk, to - pos); }
+        C.update((double)(sampleClock + pos) / sr * 1000);
+        for (int v = 0; v < NVX; v++) {
+            voices[v]->process(inBuf.getReadPointer(0, pos), inBuf.getReadPointer(1, pos), vbuf.getWritePointer(0, pos), vbuf.getWritePointer(1, pos), chunk);
+            for (int c = 0; c < 2; c++) {
+                buffer.addFrom(c, pos, vbuf, c, pos, chunk);
+                if (sends[v] > 0) sendBuf.addFrom(c, pos, vbuf, c, pos, chunk, (float)sends[v]);
+            }
+            voiceOut[v] = std::max(voiceOut[v], (double)vbuf.getMagnitude(0, pos, chunk));
         }
-        vui[v].phase = (float)voices[v]->status.phase[0];
-        vui[v].tape = (float)voices[v]->status.tapePk; vui[v].recRamp = (float)voices[v]->status.recRamp;
-        vui[v].out = std::max(vui[v].out.load(), vbuf.getMagnitude(0, 0, n));
-        vui[v].playing = playing[v]; vui[v].rec = recording[v];
+        pos += chunk;
     }
+    sampleClock += n;
+    if (!(playing && hasPpq)) lastTick = INT32_MIN;
+
     delay->process(sendBuf.getReadPointer(0), sendBuf.getReadPointer(1), dlyOut.getWritePointer(0), dlyOut.getWritePointer(1), n);
     for (int c = 0; c < 2; c++) buffer.addFrom(c, 0, dlyOut, c, 0, n);
     // MONITOR: the live input straight to the output (as in the browser version), level-smoothed
     const float mt = monOn ? (float)monLvl : 0.f;
-    if (mt > 0 || monG > 1e-4f) { buffer.addFromWithRamp(0, 0, in.getReadPointer(0), n, monG, mt); buffer.addFromWithRamp(1, 0, in.getReadPointer(1), n, monG, mt); }
+    if (mt > 0 || monG > 1e-4f) { buffer.addFromWithRamp(0, 0, inBuf.getReadPointer(0), n, monG, mt); buffer.addFromWithRamp(1, 0, inBuf.getReadPointer(1), n, monG, mt); }
     monG = mt;
-    inPeak = std::max(inPeak.load(), ip);
-    outPeak = std::max(outPeak.load(), std::max(buffer.getMagnitude(0, 0, n), buffer.getMagnitude(1, 0, n)));
+    inPk = std::max(inPk, ip);
+    outPk = std::max(outPk, std::max(buffer.getMagnitude(0, 0, n), buffer.getMagnitude(1, 0, n)));
+    publish(bpm, ppq);
+}
+
+void BarometerProcessor::publish(double bpm, double ppq) {
+    const juce::SpinLock::ScopedTryLockType lk(uiLock);
+    if (!lk.isLocked()) return;                       // the UI is reading: skip this block, next one updates
+    const auto& C = *ctl;
+    for (int v = 0; v < NVX; v++) {
+        const auto& vo = C.vc[v]; auto& u = ui.v[v]; const auto& st = voices[v]->status;
+        u.playing = vo.playing; u.rec = vo.rec; u.envOn = vo.envOn; u.thrArmed = vo.thrArmed; u.micro = vo.micro; u.stut = vo.stut;
+        u.gRec = vo.gs.rec; u.gPlay = vo.gs.play; u.gQuant = vo.gs.quant; u.gN = vo.gs.nev; u.gLenT = vo.gs.lenT; u.gLen = vo.gs.len;
+        u.recArm = vo.recArm; u.div = vo.div; u.bpos = vo.bpos; u.hr[0] = vo.hr[0]; u.hr[1] = vo.hr[1];
+        u.loopS = vo.loopS; u.loopE = vo.loopE; u.phase = st.phase[0]; u.tapePk = st.tapePk; u.env = st.env;
+        u.out = std::max(u.out, voiceOut[v]); voiceOut[v] = 0;
+        for (int p = 0; p < bxl::NUM_PARAMS; p++) u.params[p] = vo.params[p];
+        for (int k = 0; k < bxl::NUM_COMMANDS; k++) u.flash[k] = vo.flash[k];
+    }
+    ui.quant = C.quant; ui.hostPlaying = C.hostPlaying; ui.monOn = monOn; ui.bpm = bpm; ui.ppq = ppq; ui.tick = C.tick;
+    ui.inPk = std::max(ui.inPk, inPk); ui.outPk = std::max(ui.outPk, outPk); inPk = outPk = 0;
+}
+UiState BarometerProcessor::readUi() {
+    const juce::SpinLock::ScopedLockType lk(uiLock);
+    UiState s = ui;
+    ui.inPk = ui.outPk = 0; for (auto& v : ui.v) v.out = 0;   // peaks since the last read
+    return s;
 }
 
 // State: versioned from the start, so sets saved with this build still open after updates
 void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
     juce::ValueTree s("BarometerXL"); s.setProperty("version", kStateVersion, nullptr);
-    for (int v = 0; v < NV; v++) { juce::ValueTree t("voice"); t.setProperty("send", sends[v], nullptr); s.appendChild(t, nullptr); }
+    for (int v = 0; v < NVX; v++) { juce::ValueTree t("voice"); t.setProperty("send", sends[v], nullptr); s.appendChild(t, nullptr); }
     juce::MemoryOutputStream os(dest, false); s.writeToStream(os);
 }
 void BarometerProcessor::setStateInformation(const void* data, int size) {
     auto s = juce::ValueTree::readFromData(data, (size_t)size);
     if (!s.isValid()) return;
-    for (int v = 0; v < NV && v < s.getNumChildren(); v++) push({ v, C_SEND, (double)s.getChild(v).getProperty("send", 0.0) });
+    for (int v = 0; v < NVX && v < s.getNumChildren(); v++) push({ v, C_SEND, (double)s.getChild(v).getProperty("send", 0.0) });
 }
 
 #ifndef BXL_NO_EDITOR

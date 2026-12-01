@@ -40,12 +40,23 @@ std::optional<juce::WebBrowserComponent::Resource> BarometerEditor::getResource(
 
 void BarometerEditor::timerCallback() {
 #if BXL_WEB_UI
+    const UiState u = proc.readUi();
     juce::DynamicObject::Ptr o = new juce::DynamicObject();
-    o->setProperty("bpm", proc.hostBpm.load()); o->setProperty("ppq", proc.hostPpq.load()); o->setProperty("playing", proc.hostPlaying.load());
-    o->setProperty("in", proc.inPeak.exchange(0.f)); o->setProperty("out", proc.outPeak.exchange(0.f));
+    o->setProperty("bpm", u.bpm); o->setProperty("ppq", u.ppq); o->setProperty("playing", u.hostPlaying); o->setProperty("quant", u.quant);
+    o->setProperty("tick", u.tick); o->setProperty("mon", u.monOn); o->setProperty("in", u.inPk); o->setProperty("out", u.outPk);
     juce::Array<juce::var> vs;
-    for (auto& v : proc.vui) { juce::DynamicObject::Ptr x = new juce::DynamicObject(); x->setProperty("ph", v.phase.load()); x->setProperty("le", v.loopE.load());
-        x->setProperty("p", v.playing.load()); x->setProperty("tape", v.tape.load()); x->setProperty("rr", v.recRamp.load()); x->setProperty("vo", v.out.exchange(0.f)); x->setProperty("r", v.rec.load()); vs.add(juce::var(x.get())); }
+    for (const auto& v : u.v) {
+        juce::DynamicObject::Ptr x = new juce::DynamicObject();
+        x->setProperty("p", v.playing); x->setProperty("r", v.rec); x->setProperty("arm", v.recArm); x->setProperty("thr", v.thrArmed);
+        x->setProperty("env", v.envOn); x->setProperty("envLvl", v.env); x->setProperty("micro", v.micro); x->setProperty("stut", v.stut);
+        x->setProperty("grec", v.gRec); x->setProperty("gplay", v.gPlay); x->setProperty("gq", v.gQuant); x->setProperty("gn", v.gN);
+        x->setProperty("glenT", v.gLenT); x->setProperty("glen", v.gLen); x->setProperty("div", v.div);
+        x->setProperty("hl", v.hr[0]); x->setProperty("hrr", v.hr[1]); x->setProperty("ls", v.loopS); x->setProperty("le", v.loopE);
+        x->setProperty("ph", v.phase); x->setProperty("tape", v.tapePk); x->setProperty("vo", v.out);
+        juce::Array<juce::var> ps; for (double pv : v.params) ps.add(pv); x->setProperty("params", ps);
+        juce::Array<juce::var> fl; for (auto f : v.flash) fl.add((int)f); x->setProperty("flash", fl);
+        vs.add(juce::var(x.get()));
+    }
     o->setProperty("voices", vs);
     web->emitEventIfBrowserIsVisible("status", juce::var(o.get()));
 #else
@@ -61,7 +72,7 @@ void BarometerEditor::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour(0xffeeeeec));
 #if !BXL_WEB_UI
     g.setColour(juce::Colours::black);
-    g.drawText("Barometer XL (no web UI build)  bpm " + juce::String(proc.hostBpm.load(), 1), getLocalBounds(), juce::Justification::centred);
+    g.drawText("Barometer XL (no web UI build)", getLocalBounds(), juce::Justification::centred);
 #endif
 }
 

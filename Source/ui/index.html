@@ -1,34 +1,48 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Barometer XL</title>
 <style>
-  :root { --ink:#2a2a28; --soft:#6b6b67; --faint:#a3a39e; --red:#d8443a; --panel:#f4f4f2; }
-  body { margin:0; background:#e6e6e3; font-family: -apple-system, Helvetica, sans-serif; color:var(--ink); user-select:none; }
-  .wrap { padding:16px 18px; }
-  h1 { font-size:13px; letter-spacing:4px; font-weight:600; margin:0 0 4px; }
-  .sub { font-size:10px; letter-spacing:1px; color:var(--soft); margin-bottom:12px; }
-  .card { background:var(--panel); border-radius:16px; padding:10px 14px; margin-bottom:10px; box-shadow:0 2px 10px rgba(0,0,0,.08); }
-  .row { display:flex; align-items:center; gap:7px; margin:6px 0; font-size:9px; letter-spacing:1px; color:var(--soft); flex-wrap:wrap; }
-  .lab { width:64px; font-family:Menlo,monospace; font-size:11px; color:var(--ink); }
-  .b { padding:6px 9px; border-radius:7px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; font-size:8.5px; letter-spacing:1px; }
+  :root { --ink:#2a2a28; --soft:#6b6b67; --faint:#a3a39e; --red:#d8443a; --amber:#e0a030; --panel:#f4f4f2; }
+  body { margin:0; background:#e6e6e3; font-family:-apple-system, Helvetica, sans-serif; color:var(--ink); user-select:none; }
+  .wrap { padding:12px 16px; }
+  h1 { font-size:13px; letter-spacing:4px; font-weight:600; margin:0 0 2px; display:inline-block; }
+  .sub { font-size:9.5px; letter-spacing:1px; color:var(--soft); margin:0 0 10px; }
+  .card { background:var(--panel); border-radius:14px; padding:8px 12px; margin-bottom:8px; box-shadow:0 2px 10px rgba(0,0,0,.08); }
+  .lane.sel { box-shadow:0 0 0 2px var(--ink), 0 2px 10px rgba(0,0,0,.08); }
+  .row { display:flex; align-items:center; gap:5px; margin:4px 0; font-size:9px; letter-spacing:1px; color:var(--soft); flex-wrap:wrap; }
+  .lab { width:58px; font-family:Menlo,monospace; font-size:11px; color:var(--ink); cursor:pointer; }
+  .b { padding:5px 8px; border-radius:7px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; font-size:8.5px; letter-spacing:1px; min-width:12px; text-align:center; position:relative; }
+  .b:active { box-shadow: inset 0 2px 4px rgba(0,0,0,.25); }
   .b.on { background:linear-gradient(160deg,#3a3a38,#242422); color:#f2f2f0; }
-  .b.rec.on { background:linear-gradient(160deg,#e8574a,#c9382c); color:#fff; }
-  .bar { width:180px; height:6px; border-radius:3px; background:#ddd; position:relative; overflow:hidden; }
+  .b.rec.on, .b.flash { background:linear-gradient(160deg,#e8574a,#c9382c); color:#fff; }
+  .b.armed { box-shadow:0 0 0 1.5px var(--red) inset; color:var(--red); }
+  .b.thr { animation: blink .5s steps(1) infinite; }
+  @keyframes blink { 50% { background:linear-gradient(160deg,#e8574a,#c9382c); color:#fff; } }
+  .b.holding { background:linear-gradient(160deg,#f3c9c4,#e9a59d); }
+  .b .m { position:absolute; bottom:1px; left:50%; transform:translateX(-50%); display:flex; gap:2px; }
+  .b .m i { width:4px; height:4px; border-radius:50%; } .b .m i.l { background:var(--red); } .b .m i.r { background:var(--amber); }
+  .bar { width:160px; height:6px; border-radius:3px; background:#ddd; position:relative; overflow:hidden; }
   .bar i { position:absolute; top:0; bottom:0; width:3px; background:var(--red); }
-  .mono { font-family:Menlo,monospace; font-size:10px; color:var(--ink); }
-  input[type=range] { width:90px; accent-color: var(--red); }
-  .meter { width:120px; height:5px; background:#ddd; border-radius:3px; overflow:hidden; } .meter i { display:block; height:100%; background:var(--ink); width:0; }
-  .dlab { color:var(--faint); letter-spacing:2px; margin-right:4px; }
+  .mono { font-family:Menlo,monospace; font-size:9.5px; color:var(--ink); }
+  input[type=range] { width:80px; accent-color:var(--red); }
+  .meter { width:100px; height:5px; background:#ddd; border-radius:3px; overflow:hidden; } .meter i { display:block; height:100%; background:var(--ink); width:0; }
+  .dlab { color:var(--faint); letter-spacing:2px; margin-right:2px; }
+  .sep { width:8px; }
+  .params { display:none; grid-template-columns:repeat(6, auto); gap:4px 12px; padding:4px 0 2px 62px; }
+  .lane.open .params { display:grid; }
+  .pp { display:flex; align-items:center; gap:5px; font-size:8.5px; } .pp span:first-child { width:60px; color:var(--faint); letter-spacing:1px; } .pp b { font-family:Menlo,monospace; font-weight:400; font-size:9px; width:46px; color:var(--ink); }
+  .keys-help { font-size:9px; color:var(--soft); letter-spacing:.5px; }
 </style></head>
 <body><div class="wrap">
-  <h1>BAROMETER XL</h1>
-  <div class="sub">PLUGIN · SESSION 1 TEST PAGE — engine, audio in/out, host transport. The full interface comes in the next sessions.</div>
+  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 2 TEST PAGE — lanes, commands, threshold rec, QUANT on Ableton's clock, gestures.</span>
   <div class="card">
-    <div class="row"><span class="dlab">HOST</span><span class="mono" id="host">—</span>
-      <span class="dlab" style="margin-left:18px">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:56px">−∞</span>
-      <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:56px">−∞</span>
-      <div class="b on" id="mon" style="margin-left:10px">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
+    <div class="row"><span class="dlab">HOST</span><span class="mono" id="host" style="width:300px">—</span>
+      <div class="b" id="quant" title="FREE: actions fire at once. QUANT: actions and gestures snap to each lane's DIV, REC punches in/out on bar lines, Ableton play/stop starts/stops the lanes">FREE</div>
+      <span class="sep"></span><span class="dlab">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:64px;white-space:nowrap">−∞</span>
+      <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:64px;white-space:nowrap">−∞</span>
+      <div class="b on" id="mon">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
+    <div class="row keys-help">Keyboard (selected lane, ↑ ↓ to select): F R + − ! $ 1 P L M · S and E held · space = PLAY · enter = REC. REC held 2 s = threshold rec · CLR held 1 s = clear. Click a lane name twice to show its parameters.</div>
   </div>
-  <div class="card" id="voices"></div>
+  <div id="lanes"></div>
   <div class="card">
     <div class="row"><span class="dlab">DELAY</span>
       <div class="b" id="eng">OTIS</div>
@@ -40,58 +54,116 @@
 <script>
 const be = window.__JUCE__ && window.__JUCE__.backend;
 const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
-const C = { PLAY: 1, REC: 2, CLEAR: 3, RATE: 4, SEND: 5, LOOP: 6, DLY_TIME: 7, DLY_FB: 8, DLY_ENGINE: 9, DLY_OTIS_RATE: 10, MON: 11 };
-const st = [0, 1, 2, 3].map(() => ({ p: false, r: false, rate: 1, len: 8 }));
-const RATES = [-2, -1, -0.5, 0.5, 1, 2];
-const el = (h) => { const d = document.createElement('div'); d.innerHTML = h.trim(); return d.firstChild; };
+const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20 };
+const COMMANDS = [['F', 'FWD 1X'], ['R', 'REV 1X'], ['+', 'RATE UP'], ['-', 'RATE DN'], ['!', 'RND RATE'], ['$', 'RND L=R'], ['1', 'TO START'], ['P', 'RND POS'], ['L', 'RND LOOP'], ['M', 'MICRO'], ['S', 'STUTTER'], ['E', 'STUT ENV']];
+const RATES = [-2, -1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1, 2], RL = ['-2', '-1', '-.5', '-.25', '-.125', '.125', '.25', '.5', '1', '2'];
+const DIVN = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 BAR'];
+const fmtSec = t => t < 1 ? Math.round(t * 1000) + 'ms' : t.toFixed(2) + 's', fmtHz = hz => hz >= 1000 ? (hz / 1000).toFixed(1) + 'k' : Math.round(hz) + '';
+const qn = q => q < 0.25 ? 'CLEAN' : q < 0.36 ? 'G-CHIP' : q < 0.51 ? 'SOFT' : q < 0.89 ? 'LIN/DROP' : 'EXTREME';
+const PARAMS = [
+  ['LEVEL', 0, 1, 0.01, v => v.toFixed(2)], ['REC LEVEL', 0, 1, 0.01, v => v.toFixed(2)], ['OVERDUB', 0, 1, 0.01, v => v.toFixed(2)],
+  ['FILTER', 0, 1, 0.001, v => fmtHz(20 * Math.pow(1000, v))], ['PAN L', -1, 1, 0.01, v => v.toFixed(2)], ['PAN R', -1, 1, 0.01, v => v.toFixed(2)],
+  ['QUALITY', 0, 1, 0.01, qn], ['RATE SLEW', 0, 2, 0.01, v => v.toFixed(2) + 's'], ['FADE', 0, 1, 0.005, v => v.toFixed(2) + 's'],
+  ['ENV THR', -60, 0, 0.5, v => v.toFixed(0) + 'dB'], ['ENV ATK', 0, 1, 0.001, v => fmtSec(0.001 * Math.pow(2000, v))], ['ENV REL', 0, 1, 0.001, v => fmtSec(0.01 * Math.pow(1000, v))]];
+let SEL = 0; const lastFlash = [[], [], [], []], flashT = [[], [], [], []];
+const el = h => { const d = document.createElement('div'); d.innerHTML = h.trim(); return d.firstChild; };
+const hold = (b, down, up) => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); down(); }; b.onpointerup = up; b.onpointercancel = up; };
 for (let v = 0; v < 4; v++) {
-  const r = el(`<div class="row"><span class="lab">VOICE ${v + 1}</span>
-    <div class="b" data-k="play">PLAY</div><div class="b rec" data-k="rec">REC</div><div class="b" data-k="clr">CLEAR</div>
-    <span class="dlab" style="margin-left:8px">RATE</span>${RATES.map(x => `<div class="b" data-rate="${x}">${x}</div>`).join('')}
-    <span class="dlab" style="margin-left:8px">LOOP</span>${[2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
-    <span class="dlab" style="margin-left:8px">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
-    <div class="bar"><i></i></div><span class="mono diag" style="width:230px"></span></div>`);
-  r.querySelector('[data-k=play]').onpointerdown = () => { st[v].p = !st[v].p; send(C.PLAY, v, st[v].p ? 1 : 0); };
-  r.querySelector('[data-k=rec]').onpointerdown = () => { st[v].r = !st[v].r; send(C.REC, v, st[v].r ? 1 : 0); };
-  r.querySelector('[data-k=clr]').onpointerdown = () => send(C.CLEAR, v);
-  r.querySelectorAll('[data-rate]').forEach(b => b.onpointerdown = () => { st[v].rate = +b.dataset.rate; send(C.RATE, v, st[v].rate, st[v].rate); ui(); });
-  r.querySelectorAll('[data-len]').forEach(b => b.onpointerdown = () => { st[v].len = +b.dataset.len; send(C.LOOP, v, 0, st[v].len); ui(); });
-  r.querySelector('[data-k=send]').oninput = e => send(C.SEND, v, +e.target.value);
-  document.getElementById('voices').appendChild(r);
+  const L = el(`<div class="card lane" id="lane${v}">
+    <div class="row"><span class="lab" data-k="sel" title="Select (keyboard target) · click again: show parameters">LANE ${v + 1}</span>
+      <div class="b" data-k="play">PLAY</div><div class="b rec" data-k="rec" title="Press: REC · hold 2 s: record when the input crosses ENV THR">REC</div>
+      <div class="b" data-k="clr" title="Hold 1 s: clear the tape">CLR</div><span class="sep"></span>
+      <div class="b" data-k="grec">G·REC</div><div class="b" data-k="gplay">G·PLAY</div><div class="b" data-k="env" title="Envelope follower opens the tape output">ENV</div><span class="sep"></span>
+      <div class="b" data-k="dv-">◂</div><span class="mono" data-k="div" style="width:56px;text-align:center">DIV 1/16</span><div class="b" data-k="dv+">▸</div><span class="sep"></span>
+      <span class="dlab">LOOP</span>${[1, 2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
+      <span class="dlab">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
+      <div class="bar"><i></i></div><span class="mono" data-k="diag" style="white-space:nowrap"></span></div>
+    <div class="row" style="padding-left:62px">${COMMANDS.map(([k, d], i) => `<div class="b" data-cmd="${i}" title="${d}">${k === '-' ? '−' : k}</div>`).join('')}<span class="sep"></span>
+      <span class="dlab">RATE</span>${RL.map((r, i) => `<div class="b" data-rate="${i}">${r}<span class="m"><i></i><i></i></span></div>`).join('')}</div>
+    <div class="params">${PARAMS.map(([n, mn, mx, st], i) => `<div class="pp"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-p="${i}"><b data-pv="${i}"></b></div>`).join('')}</div>
+  </div>`);
+  const q = s => L.querySelector(s);
+  q('[data-k=sel]').onpointerdown = () => { if (SEL === v) L.classList.toggle('open'); selectLane(v); };
+  q('[data-k=play]').onpointerdown = () => send(C.PLAY, v);
+  hold(q('[data-k=rec]'), () => send(C.REC_DOWN, v), () => send(C.REC_UP, v));
+  hold(q('[data-k=clr]'), () => { q('[data-k=clr]').classList.add('holding'); send(C.CLR_DOWN, v); }, () => { q('[data-k=clr]').classList.remove('holding'); send(C.CLR_UP, v); });
+  q('[data-k=grec]').onpointerdown = () => send(C.GREC, v);
+  q('[data-k=gplay]').onpointerdown = () => send(C.GPLAY, v);
+  q('[data-k=env]').onpointerdown = () => send(C.ENV, v);
+  q('[data-k="dv-"]').onpointerdown = () => send(C.DIV, v, -1);
+  q('[data-k="dv+"]').onpointerdown = () => send(C.DIV, v, 1);
+  L.querySelectorAll('[data-len]').forEach(b => b.onpointerdown = () => send(C.SETLOOP, v, 0, +b.dataset.len));
+  q('[data-k=send]').oninput = e => send(C.SEND, v, +e.target.value);
+  L.querySelectorAll('[data-cmd]').forEach(b => { const k = COMMANDS[+b.dataset.cmd][0];
+    if (k === 'S' || k === 'E') hold(b, () => send(C.ACTION, v, k.charCodeAt(0), 0), () => send(C.ACTION, v, k.charCodeAt(0), 1));
+    else b.onpointerdown = () => send(C.ACTION, v, k.charCodeAt(0), 0); });
+  L.querySelectorAll('[data-rate]').forEach(b => b.onpointerdown = () => send(C.RATEKEY, v, +b.dataset.rate));
+  L.querySelectorAll('[data-p]').forEach(sl => { sl.oninput = () => { send(C.PARAM, v, +sl.dataset.p, +sl.value); L.querySelector(`[data-pv="${sl.dataset.p}"]`).textContent = PARAMS[+sl.dataset.p][4](+sl.value); }; });
+  document.getElementById('lanes').appendChild(L);
 }
-let otis = true, sp = 0, mon = true;
+function selectLane(v) { SEL = v; document.querySelectorAll('.lane').forEach((l, i) => l.classList.toggle('sel', i === v)); }
+selectLane(0);
+// keyboard → selected lane (same keys as the browser version)
+const KEYS = 'FR+-!$1PLMSE';
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.repeat) return;
+  let k = e.key.toUpperCase(); if (k === '=') k = '+';
+  if (KEYS.includes(k)) { send(C.ACTION, SEL, k.charCodeAt(0), 0); e.preventDefault(); }
+  else if (e.key === ' ') { send(C.PLAY, SEL); e.preventDefault(); }
+  else if (e.key === 'Enter') { send(C.REC_DOWN, SEL); send(C.REC_UP, SEL); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { selectLane((SEL + 3) % 4); e.preventDefault(); }
+  else if (e.key === 'ArrowDown') { selectLane((SEL + 1) % 4); e.preventDefault(); }
+});
+document.addEventListener('keyup', e => { const k = e.key.toUpperCase(); if (k === 'S' || k === 'E') send(C.ACTION, SEL, k.charCodeAt(0), 1); });
+let quant = false, mon = true, otis = true, sp = 0;
+document.getElementById('quant').onpointerdown = () => { quant = !quant; send(C.QUANT, 0, quant ? 1 : 0); };
 const monB = document.getElementById('mon'), monL = document.getElementById('monl');
 const sendMon = () => send(C.MON, 0, mon ? 1 : 0, +monL.value);
-monB.onpointerdown = () => { mon = !mon; monB.classList.toggle('on', mon); sendMon(); }; monL.oninput = sendMon;
-document.getElementById('eng').onpointerdown = () => { otis = !otis; send(C.DLY_ENGINE, 0, otis ? 1 : 0); ui(); };
+monB.onpointerdown = () => { mon = !mon; sendMon(); }; monL.oninput = sendMon;
+document.getElementById('eng').onpointerdown = () => { otis = !otis; send(C.DLY_ENGINE, 0, otis ? 1 : 0); dui(); };
 const dt = document.getElementById('dt'), dfb = document.getElementById('dfb');
 dt.oninput = () => { send(C.DLY_TIME, 0, +dt.value, +dt.value * 1.333); document.getElementById('dtv').textContent = (+dt.value).toFixed(3) + ' s'; };
 dfb.oninput = () => { send(C.DLY_FB, 0, +dfb.value, +dfb.value); document.getElementById('dfbv').textContent = Math.round(dfb.value * 100); };
 const osp = document.getElementById('osp');
-[-12, -5, 0, 7, 12].forEach(s => { const b = el(`<div class="b" style="display:inline-block;margin-right:4px">${s > 0 ? '+' + s : s}</div>`); b.onpointerdown = () => { sp = s; send(C.DLY_OTIS_RATE, 0, Math.pow(2, s / 12)); ui(); }; b.dataset.s = s; osp.appendChild(b); });
-function ui() {
-  document.querySelectorAll('#voices .row').forEach((r, v) => {
-    r.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('on', +b.dataset.rate === st[v].rate));
-    r.querySelectorAll('[data-len]').forEach(b => b.classList.toggle('on', +b.dataset.len === st[v].len));
-  });
-  document.getElementById('eng').textContent = otis ? 'OTIS (TAPE/STOCH)' : 'CLOCK DELAY'; document.getElementById('eng').classList.toggle('on', otis);
-  osp.querySelectorAll('.b').forEach(b => b.classList.toggle('on', +b.dataset.s === sp));
-}
-ui();
-const M = {};
+[-12, -5, 0, 7, 12].forEach(s => { const b = el(`<div class="b" style="display:inline-block;margin-right:4px">${s > 0 ? '+' + s : s}</div>`); b.dataset.s = s; b.onpointerdown = () => { sp = s; send(C.DLY_OTIS_RATE, 0, Math.pow(2, s / 12)); dui(); }; osp.appendChild(b); });
+function dui() { const e = document.getElementById('eng'); e.textContent = otis ? 'OTIS (TAPE/STOCH)' : 'CLOCK DELAY'; e.classList.toggle('on', otis); osp.querySelectorAll('.b').forEach(b => b.classList.toggle('on', +b.dataset.s === sp)); }
+dui();
+const M = {}, dB = a => a > 1e-5 ? (20 * Math.log10(a)).toFixed(0) : '−∞';
 if (be) be.addEventListener('status', s => {
-  document.getElementById('host').textContent = `${s.playing ? 'PLAYING' : 'STOPPED'} · ${(+s.bpm).toFixed(2)} BPM · beat ${(+s.ppq).toFixed(2)} · bar ${Math.floor(s.ppq / 4) + 1}`;
-  // dB meters (−60 … 0 dBFS), peak since the last frame with a short fall-off
+  const beat = ((s.ppq % 4) + 4) % 4, bar = Math.floor(s.ppq / 4) + 1;
+  document.getElementById('host').textContent = `${s.playing ? '▶ PLAYING' : '■ STOPPED'} · ${(+s.bpm).toFixed(2)} BPM · bar ${bar} beat ${Math.floor(beat) + 1}`;
+  const qb = document.getElementById('quant'); qb.textContent = s.quant ? 'QUANT' : 'FREE'; qb.classList.toggle('on', s.quant); quant = s.quant;
+  monB.classList.toggle('on', s.mon); mon = s.mon;
   for (const [k, id] of [['in', 'mi'], ['out', 'mo']]) {
     const db = s[k] > 1e-6 ? 20 * Math.log10(s[k]) : -120; M[k] = Math.max(db, (M[k] ?? -120) - 1.2);
     document.getElementById(id).style.width = Math.max(0, Math.min(100, (M[k] + 60) / 60 * 100)) + '%';
     document.getElementById(id + 'd').textContent = M[k] < -90 ? '−∞' : M[k].toFixed(1) + ' dB';
   }
-  document.querySelectorAll('#voices .row').forEach((r, v) => {
-    const x = s.voices[v]; r.querySelector('.bar i').style.left = Math.min(100, x.ph / x.le * 100) + '%';
-    r.querySelector('[data-k=play]').classList.toggle('on', x.p); r.querySelector('[data-k=rec]').classList.toggle('on', x.r);
-    const dB = a => a > 1e-5 ? (20 * Math.log10(a)).toFixed(0) : '−∞';
-    r.querySelector('.diag').textContent = `TAPE ${dB(x.tape)} · OUT ${dB(x.vo)} · ${x.rr > 0.5 ? 'WRITING' : 'not writing'} · ${(+x.ph).toFixed(1)}s`;
+  const now = performance.now();
+  s.voices.forEach((x, v) => {
+    const L = document.getElementById('lane' + v), q = sel => L.querySelector(sel);
+    q('[data-k=play]').classList.toggle('on', x.p);
+    const rb = q('[data-k=rec]'); rb.classList.toggle('on', x.r); rb.classList.toggle('armed', x.arm > 0); rb.classList.toggle('thr', x.thr);
+    rb.textContent = x.thr ? 'REC THR' : x.arm === 1 ? 'REC ▸BAR' : x.arm === 2 ? 'STOP ▸BAR' : 'REC';
+    q('[data-k=grec]').classList.toggle('rec', x.grec); q('[data-k=grec]').classList.toggle('on', x.grec);
+    q('[data-k=gplay]').classList.toggle('on', x.gplay);
+    q('[data-k=env]').classList.toggle('on', x.env);
+    q('[data-k=div]').textContent = 'DIV ' + DIVN[x.div];
+    L.querySelectorAll('[data-len]').forEach(b => b.classList.toggle('on', Math.abs(x.ls) < 1e-3 && Math.abs(x.le - +b.dataset.len) < 1e-3));
+    const len = Math.max(0.05, x.le - x.ls);
+    q('.bar i').style.left = Math.max(0, Math.min(100, (x.ph - x.ls) / len * 100)) + '%';
+    const g = x.gn ? ` · G ${x.gn}ev ${x.gq ? (x.glenT / 96) + 'bar' : (x.glen / 1000).toFixed(1) + 's'}` : '';
+    q('[data-k=diag]').textContent = `LOOP ${x.ls.toFixed(2)}–${x.le.toFixed(2)}s · TAPE ${dB(x.tape)} · OUT ${dB(x.vo)}${x.micro ? ' · MICRO' : ''}${g}`;
+    L.querySelectorAll('[data-cmd]').forEach(b => { const i = +b.dataset.cmd;
+      if (lastFlash[v][i] !== undefined && x.flash[i] !== lastFlash[v][i]) flashT[v][i] = now;
+      lastFlash[v][i] = x.flash[i];
+      const k = COMMANDS[i][0];
+      b.classList.toggle('flash', now - (flashT[v][i] || 0) < 160);
+      b.classList.toggle('on', (k === 'M' && x.micro) || (k === 'S' && x.stut)); });
+    L.querySelectorAll('[data-rate]').forEach(b => { const r = RATES[+b.dataset.rate], m = b.querySelectorAll('.m i');
+      m[0].className = x.hl === r ? 'l' : ''; m[1].className = x.hrr === r ? 'r' : ''; });
+    L.querySelectorAll('[data-p]').forEach(sl => { const i = +sl.dataset.p; if (document.activeElement !== sl) sl.value = x.params[i];
+      L.querySelector(`[data-pv="${i}"]`).textContent = PARAMS[i][4](x.params[i]); });
   });
 });
 </script></body></html>

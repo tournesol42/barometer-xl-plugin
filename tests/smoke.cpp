@@ -1,22 +1,58 @@
-// Headless smoke test: record 1 s of a tone into voice 1, play it back, send it to the delay, check the levels.
+// Headless smoke test of the processor + controller (no editor): drives it like the UI and the host would.
 #include "../Source/PluginProcessor.h"
 #include <cstdio>
-struct FakeHead : juce::AudioPlayHead { double ppq = 0; juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setBpm(120); p.setPpqPosition(ppq); p.setIsPlaying(true); return p; } };
+struct FakeHead : juce::AudioPlayHead { double ppq = 0, bpm = 120; bool playing = false;
+  juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setBpm(bpm); p.setPpqPosition(ppq); p.setIsPlaying(playing); return p; } };
+static int fails = 0;
+static void check(bool ok, const char* what) { std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
 int main() {
   juce::ScopedJuceInitialiser_GUI init;
   BarometerProcessor p; FakeHead head; p.setPlayHead(&head);
   const double sr = 48000; const int B = 256; p.setPlayConfigDetails(2, 2, sr, B); p.prepareToPlay(sr, B);
-  juce::AudioBuffer<float> buf(2, B); juce::MidiBuffer midi; long long t = 0;
-  auto run = [&](double secs, bool tone) { float pk = 0; for (int b = 0; b < secs * sr / B; b++) {
-      for (int i = 0; i < B; i++) { const float v = tone ? 0.4f * (float)std::sin(2 * 3.14159265 * 440 * (double)(t + i) / sr) : 0.f; buf.setSample(0, i, v); buf.setSample(1, i, v); }
-      t += B; head.ppq = (double)t / sr * 2; p.processBlock(buf, midi); pk = std::max(pk, buf.getMagnitude(0, B)); } return pk; };
-  p.push({ 0, C_LOOP, 0, 1 }); p.push({ 0, C_PLAY, 1 }); p.push({ 0, C_REC, 1 });
-  const float a = run(1.0, true);
-  p.push({ 0, C_REC, 0 });
-  const float b = run(1.0, false);
-  p.push({ 0, C_SEND, 1 }); p.push({ 0, C_PLAY, 0 });
-  const float c = run(0.3, false);   // fades out; delay keeps echoing
-  const float d = run(0.6, false);
-  std::printf("rec+play %.3f | playback (input silent) %.3f | after stop %.3f | delay tail %.3f | bpm %.1f\n", a, b, c, d, p.hostBpm.load());
-  const bool ok = b > 0.1f && d > 0.01f; std::printf(ok ? "SMOKE OK\n" : "SMOKE FAIL\n"); return ok ? 0 : 1;
+  juce::AudioBuffer<float> buf(2, B); juce::MidiBuffer midi; long long t = 0; float lvl = 0.4f;
+  auto run = [&](double secs) { float pk = 0; for (int b = 0; b < (int)(secs * sr / B); b++) {
+      for (int i = 0; i < B; i++) { const float v = lvl * (float)std::sin(2 * 3.14159265 * 440 * (double)(t + i) / sr); buf.setSample(0, i, v); buf.setSample(1, i, v); }
+      t += B; p.processBlock(buf, midi); if (head.playing) head.ppq += B / sr * head.bpm / 60; pk = std::max(pk, buf.getMagnitude(0, B)); } return pk; };
+  auto cmd = [&](int v, int type, double a = 0, double b = 0) { p.push({ v, type, a, b }); };
+  p.push({ 0, C_MON, 0, 0 });                                        // monitor off: measure tape output only
+
+  // FREE recording: short REC press starts play + rec, second press stops
+  cmd(0, C_SETLOOP, 0, 1); cmd(0, C_REC_DOWN); cmd(0, C_REC_UP); run(1.1);
+  auto u = p.readUi(); check(u.v[0].rec && u.v[0].playing, "FREE: REC press → recording + playing");
+  cmd(0, C_REC_DOWN); cmd(0, C_REC_UP); lvl = 0; run(0.6); u = p.readUi();
+  check(!u.v[0].rec && u.v[0].out > 0.1, "FREE: REC press again → plays the take back");
+  // commands
+  cmd(0, C_ACTION, 'R'); run(0.05); u = p.readUi(); check(u.v[0].hr[0] == -1 && u.v[0].flash[1] == 1, "command R → reverse, key flash counted");
+  cmd(0, C_ACTION, '+'); run(0.05); u = p.readUi(); check(u.v[0].hr[0] == -1.5, "command + → −1.5 (direction kept)");
+  cmd(0, C_RATEKEY, 7); run(0.05); u = p.readUi(); check(u.v[0].hr[0] == 0.5 && u.v[0].hr[1] == 0.5, "rate key .5");
+  cmd(0, C_ACTION, 'S'); run(0.1); u = p.readUi(); check(u.v[0].stut, "S held → stutter on");
+  cmd(0, C_ACTION, 'S', 1); run(0.05); u = p.readUi(); check(!u.v[0].stut, "S released → off");
+  cmd(0, C_ACTION, 'L'); run(0.05); u = p.readUi(); check(u.v[0].loopS >= 0 && u.v[0].loopE <= 1.0001 && u.v[0].loopE - u.v[0].loopS >= 0.0499, "L → random sub-loop inside home");
+  // CLEAR: hold 1 s
+  cmd(0, C_CLR_DOWN); run(0.5); cmd(0, C_CLR_UP); run(0.3); u = p.readUi(); check(u.v[0].tapePk > 0.05, "CLEAR released early → tape kept");
+  cmd(0, C_CLR_DOWN); run(1.1); cmd(0, C_CLR_UP); run(0.2); u = p.readUi(); check(u.v[0].tapePk < 1e-4, "CLEAR held 1 s → tape cleared");
+
+  // QUANT: punch in on the next bar, first take → loop = nearest whole bars
+  cmd(0, C_QUANT, 1); head.playing = true; head.ppq = 3.5; lvl = 0.4f; run(0.05);
+  cmd(1, C_REC_DOWN); cmd(1, C_REC_UP); run(0.1); u = p.readUi(); check(u.v[1].recArm == bxl::ARM_START && !u.v[1].rec, "QUANT: REC → armed for the next bar");
+  run(0.3); u = p.readUi(); check(u.v[1].rec && u.v[1].playing, "QUANT: recording started on the bar line");
+  run(4.3); cmd(1, C_REC_DOWN); cmd(1, C_REC_UP); run(0.1); u = p.readUi();   // ≈2.2 bars at 120 → nearest = 2 bars (4 s)
+  check(!u.v[1].rec && std::abs(u.v[1].loopE - 4.0) < 0.02, "QUANT first take → loop = 2 bars (4.000 s)");
+  std::printf("      loop = %.4f s\n", u.v[1].loopE);
+  // QUANT gestures: record a command on the DIV grid, it plays back on the same tick each bar
+  cmd(2, C_GREC); run(0.6); cmd(2, C_ACTION, 'R'); run(1.6); cmd(2, C_GREC); run(0.05); u = p.readUi();
+  check(u.v[2].gQuant && u.v[2].gN == 1 && u.v[2].gLenT == 96 && u.v[2].gPlay, "QUANT gesture: 1 event, 1 bar loop, playing");
+  cmd(2, C_ACTION, 'F'); run(0.01); run(2.1); u = p.readUi(); check(u.v[2].hr[0] == -1, "QUANT gesture replays R each bar");
+  // host stop: lanes stop (QUANT)
+  head.playing = false; run(0.05); u = p.readUi(); check(!u.v[1].playing && !u.v[2].playing, "host stop → QUANT lanes stop");
+  cmd(0, C_QUANT, 0);
+
+  // FREE gesture (ms)
+  cmd(3, C_GREC); run(0.2); cmd(3, C_ACTION, 'R'); run(0.3); cmd(3, C_GREC); cmd(3, C_ACTION, 'F'); run(0.05); run(0.5); u = p.readUi();
+  check(!u.v[3].gQuant && u.v[3].gPlay && u.v[3].hr[0] == -1, "FREE gesture replays R");
+  // threshold recording: hold REC 2 s with silence, then a sound crosses ENV THR (−40 dB)
+  cmd(3, C_GPLAY); cmd(3, C_CLR_DOWN); run(1.1); cmd(3, C_CLR_UP); lvl = 0;
+  cmd(3, C_REC_DOWN); run(2.1); cmd(3, C_REC_UP); run(0.2); u = p.readUi(); check(u.v[3].thrArmed && !u.v[3].rec, "hold REC 2 s → threshold armed");
+  lvl = 0.4f; run(0.1); u = p.readUi(); check(u.v[3].rec && u.v[3].playing && !u.v[3].thrArmed, "input crosses the threshold → recording");
+  std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;
 }
