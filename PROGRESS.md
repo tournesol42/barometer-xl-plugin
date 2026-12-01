@@ -24,8 +24,15 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Headless smoke test: 19 checks (FREE/QUANT rec, commands, clear, gestures, threshold) pass.
 - Test page v2: 4 lanes with every session-2 control, parameters, keyboard like the browser, QUANT, host display.
 
+## Session 3 — 2026-12-02 ✔
+- STOCHASTIC mode in the controller, 1:1: 64 cells × 3 seeded variants (identical to the browser for the same seed,
+  checked over 6 seeds), all 19 step types, sequences (FREE in ms, QUANT in ticks on the lane's DIV / whole beats),
+  tap / hold (keeps rolling, strength grows) / release fade 3 s / double-tap latch, ARM + PRESSURE per lane,
+  50 ms probability loop, settle back to the base rate. New session seed on every plugin load (as in the browser).
+- Smoke test: +12 stochastic checks (all pass, 31 total).
+- Test page v3: TAPE/STOCHASTIC switch, 8×8 playground (tooltips = the cell's variants), ARM, PRESSURE, current step.
+
 ## Next
-- Session 3: STOCHASTIC mode (playground, steps, sequencing).
 - Session 4: CLOCK mode (commands, quantize, stretch pitch, J+I combo).
 - Session 5: delay controller (divisions, free, snapshots, gestures, Otis scale/speed/MIDI fader, page 2).
 - Session 6: grid via serialosc (OSC/UDP), all LED pages.

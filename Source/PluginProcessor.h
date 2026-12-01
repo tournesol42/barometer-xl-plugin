@@ -18,14 +18,17 @@ enum CmdType {
     C_SETLOOP,         // a = start s, b = end s
     C_QUANT,           // a = 0/1
     C_SEND, C_MON,     // send level / monitor (a = on, b = level)
-    C_DLY_TIME, C_DLY_FB, C_DLY_ENGINE, C_DLY_OTIS_RATE };
+    C_DLY_TIME, C_DLY_FB, C_DLY_ENGINE, C_DLY_OTIS_RATE,
+    C_MODE,            // a = 0 TAPE, 1 STOCH
+    C_PG,              // a = cell, b = down
+    C_ARM, C_PRESSURE  /* a = 0..4 */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
-    bool playing, rec, envOn, thrArmed, micro, stut, gRec, gPlay, gQuant; int recArm, div, bpos, gN, gLenT; double gLen;
+    bool playing, rec, envOn, thrArmed, micro, stut, gRec, gPlay, gQuant, armed, seqActive; int recArm, div, bpos, gN, gLenT, pressure, seqCell, seqStep; double gLen;
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
 };
-struct UiState { UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; double bpm, ppq; int tick; float inPk, outPk; };
+struct UiState { UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
 class BarometerProcessor : public juce::AudioProcessor {
 public:
@@ -53,6 +56,7 @@ public:
 
     void push(const Cmd& c);                     // from the UI thread
     UiState readUi();                            // from the UI thread
+    juce::String cellsJson();                    // the playground's step names per cell (fixed per session)
     static constexpr int kStateVersion = 1;
 
 private:

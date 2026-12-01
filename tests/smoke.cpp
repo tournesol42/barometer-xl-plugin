@@ -54,5 +54,34 @@ int main() {
   cmd(3, C_GPLAY); cmd(3, C_CLR_DOWN); run(1.1); cmd(3, C_CLR_UP); lvl = 0;
   cmd(3, C_REC_DOWN); run(2.1); cmd(3, C_REC_UP); run(0.2); u = p.readUi(); check(u.v[3].thrArmed && !u.v[3].rec, "hold REC 2 s → threshold armed");
   lvl = 0.4f; run(0.1); u = p.readUi(); check(u.v[3].rec && u.v[3].playing && !u.v[3].thrArmed, "input crosses the threshold → recording");
+
+  // ── STOCHASTIC ──
+  for (int v = 0; v < 4; v++) { cmd(v, C_SETLOOP, 0, 2); cmd(v, C_RATEKEY, 8); }
+  cmd(0, C_MODE, 1); cmd(2, C_ARM); run(0.05); u = p.readUi(); check(u.mode == 1 && !u.v[2].armed && u.v[0].armed, "STOCH mode, lane 3 disarmed");
+  cmd(0, C_PG, 9, 1); run(0.02); cmd(0, C_PG, 9, 0); run(0.05); u = p.readUi();
+  check(u.v[0].seqActive && u.v[1].seqActive && !u.v[2].seqActive && u.v[3].seqActive, "tap cell → a sequence on every armed lane");
+  check(u.pgFlash[9] > 0.5, "tapped cell flashes");
+  run(16); u = p.readUi(); check(!u.v[0].seqActive && u.v[0].hr[0] == 1 && u.v[0].hr[1] == 1, "FREE sequence ends → back to the base rate");
+  // hold: keeps rolling sequences
+  int launches = 0; cmd(0, C_PG, 63, 1);
+  for (int i = 0; i < 60; i++) { run(0.1); u = p.readUi(); if (u.v[0].seqActive) launches++; }
+  cmd(0, C_PG, 63, 0); run(0.05); u = p.readUi();
+  check(launches > 30, "holding a cell keeps lane 1 busy");
+  check(u.pgLvl[63] > 0.2, "released after a long hold → the cell fades (not off)");
+  run(3.2); u = p.readUi(); check(u.pgLvl[63] == 0, "fade over after 3 s");
+  // double tap latches
+  run(6); cmd(0, C_PG, 0, 1); cmd(0, C_PG, 0, 0); run(0.1); cmd(0, C_PG, 0, 1); cmd(0, C_PG, 0, 0); run(0.05); u = p.readUi();
+  check(u.pgLatched[0], "double tap → latched");
+  cmd(0, C_PG, 0, 1); cmd(0, C_PG, 0, 0); run(0.1); cmd(0, C_PG, 0, 1); cmd(0, C_PG, 0, 0); run(0.05); u = p.readUi();
+  check(!u.pgLatched[0], "double tap again → unlatched");
+  run(8);
+  // QUANT: a sequence starts on the lane's DIV tick
+  cmd(0, C_QUANT, 1); head.playing = true; head.ppq = 100.03; run(0.05);
+  cmd(0, C_PG, 5, 1); cmd(0, C_PG, 5, 0); run(0.006); u = p.readUi();
+  check(u.v[0].seqActive && u.v[0].seqStep < 0, "QUANT: sequence pending until the next DIV tick");
+  run(0.2); u = p.readUi(); check(u.v[0].seqStep >= 0, "QUANT: first step started on the grid");
+  head.playing = false; cmd(0, C_MODE, 0); run(0.05); u = p.readUi(); check(!u.v[0].seqActive && u.mode == 0, "back to TAPE → sequences settle");
+  std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
+
   std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;
 }

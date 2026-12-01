@@ -36,6 +36,18 @@ struct Gest {
 };
 
 enum RecArm { ARM_NONE, ARM_START, ARM_STOP };
+enum Mode { MODE_TAPE, MODE_STOCH, MODE_CLOCK };
+
+// ── STOCHASTIC playground ──
+enum StepType { ST_HALF, ST_SLOW, ST_RATE, ST_REVRATE, ST_REV, ST_START, ST_JUMP, ST_LOOP, ST_MICRO, ST_STUTTER, ST_SHARDS,
+                ST_RES, ST_GHOST, ST_CLOUD, ST_BUZZ, ST_LINK, ST_HOLD, ST_HOLDENV, ST_PAN, NUM_STEP_TYPES };
+extern const char* STEP_NAMES[NUM_STEP_TYPES];
+constexpr int NUM_PRESSURE = 5;
+extern const double PRESSURE[NUM_PRESSURE];
+struct CellVariant { int n = 0; StepType t[3]; };
+struct Step { StepType type; double sec = 0, dur = 0; int ticks = 0; };
+struct Sequence { bool active = false; int cell = 0; Step steps[3]; int n = 0, i = -1; bool quant = false, pending = true; double until = 0; int left = 0; };
+struct SeqTmp { bool micro = false, grain = false, res = false, ghost = false, stut = false, loop = false; };
 
 struct VoiceCtl {
     int v = 0;
@@ -53,11 +65,14 @@ struct VoiceCtl {
     bool thrArmed = false, thrFirst = false;
     double recHoldAt = -1, clearAt = -1;            // pending hold timers (ms clock), −1 = none
     Gest gs;
+    // STOCHASTIC
+    bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
 };
+struct PgCell { bool held = false, latched = false, fading = false; double t0 = 0, ft0 = 0, fs = 0; double flashAt = -1e9; };
 
 class Controller {
 public:
-    explicit Controller(double sr);
+    explicit Controller(double sr, uint64_t seed = 0);   // seed 0 = from the clock (a new session each load, as in the browser)
     void attach(TapeVoice* const* voices);          // the engine voices (owned by the processor)
 
     // ---- from the UI / grid (already dequeued onto the audio thread) ----
@@ -72,6 +87,14 @@ public:
     void setLoop(int v, double s, double e, bool keepHome = false);
     void setQuant(bool on);
     void clearTape(int v);
+    void setMode(Mode m);
+    void pgKey(int cell, bool down);                 // playground key (grid or screen)
+    void toggleArm(int v) { vc[v].armed = !vc[v].armed; }
+    void setPressure(int v, int p) { vc[v].pressure = std::max(0, std::min(NUM_PRESSURE - 1, p)); }
+    double cellLevel(int c) const;                   // 0..1 activity (held / latched / fading) for the UI
+    double cellFlash(int c) const { return std::max(0.0, 1 - (nowMs - pg[c].flashAt) / 333.0); }
+    void buildCells();                               // (re)build the cells from pgSeed
+    CellVariant cells[64][3];                        // this session's fixed variants per cell (seeded)
 
     // ---- timing: called by the processor ----
     // before each engine chunk: host state + the controller clock (ms) at the chunk start
@@ -82,7 +105,8 @@ public:
 
     // ---- state for the UI ----
     VoiceCtl vc[NV];
-    bool quant = false, hostPlaying = false; double bpm = 120; int tick = 0;
+    bool quant = false, hostPlaying = false; double bpm = 120; int tick = 0; Mode mode = MODE_TAPE;
+    PgCell pg[64]; int lastTapCell = -1; double lastTapT = 0; double pgSeed = 0; double lastStochMs = 0;
     double nowMs = 0;
 
 private:
@@ -107,6 +131,16 @@ private:
     void gestLog(VoiceCtl& vo, const Action& a, int tickNow = -1);
     void transportStart(); void transportStop();
     TapeVoice& eng(const VoiceCtl& vo) { return *voices[vo.v]; }
+    // STOCHASTIC
+    double seeded(double n) const { const double x = std::sin(n * 12.9898 + pgSeed * 78.233) * 43758.5453; return x - std::floor(x); }
+    void makeSequence(int cell, VoiceCtl& vo, Sequence& q);
+    void launch(VoiceCtl& vo, int cell);
+    void clearTemps(VoiceCtl& vo);
+    void settle(VoiceCtl& vo);
+    void nextStep(VoiceCtl& vo);
+    void applyStep(VoiceCtl& vo, const Step& st);
+    void stochUpdate();
+    void stochTick(int t);
 };
 
 } // namespace bxl

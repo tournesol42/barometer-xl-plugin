@@ -1,5 +1,6 @@
 // Barometer XL — controller (see Controller.h). Function names and logic follow the browser main thread.
 #include "Controller.h"
+#include <chrono>
 
 namespace bxl {
 
@@ -17,8 +18,12 @@ static double envAtkSec(double v) { return 0.001 * std::pow(2000.0, v); }  // 1 
 static double envRelSec(double v) { return 0.01 * std::pow(1000.0, v); }   // 10 ms – 10 s
 static double dbToLin(double v) { return std::pow(10.0, v / 20); }
 
-Controller::Controller(double s) : sr(s) {
+Controller::Controller(double s, uint64_t seed) : sr(s) {
+    if (!seed) seed = (uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() * 0x9E3779B97F4A7C15ull;
+    rng = Rng(seed);
     for (int v = 0; v < NV; v++) { vc[v].v = v; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def; }
+    pgSeed = std::floor(rnd() * 1e6);
+    buildCells();
 }
 void Controller::attach(TapeVoice* const* vs) {
     for (int v = 0; v < NV; v++) voices[v] = vs[v];
@@ -280,6 +285,7 @@ void Controller::hostState(bool playing, double b) {
 }
 void Controller::update(double now) {
     nowMs = now;
+    if (nowMs - lastStochMs >= 50) { lastStochMs = nowMs; stochUpdate(); }
     for (auto& vo : vc) {
         if (vo.recHoldAt >= 0 && nowMs >= vo.recHoldAt) { vo.recHoldAt = -1; armThr(vo); }
         if (vo.clearAt >= 0 && nowMs >= vo.clearAt) { vo.clearAt = -1; clearTape(vo.v); }
@@ -298,7 +304,8 @@ void Controller::clockTick(int t) {
     if (!hostPlaying) { tick = t + 1; return; }
     if (t % BAR == 0) for (auto& vo : vc) barRec(vo, t);
     for (auto& vo : vc) if (vo.hasStopAt && t >= vo.stopAtT) { vo.hasStopAt = false; vo.recArm = ARM_NONE; finishTake(vo, t); }
-    // (session 3–5: stochTick, clockModeTick, dlyTick)
+    stochTick(t);
+    // (session 4–5: clockModeTick, dlyTick)
     for (auto& vo : vc) {
         if (vo.nq && t % DIVS[vo.div].t == 0) {
             const int n = vo.nq; vo.nq = 0;
@@ -311,6 +318,208 @@ void Controller::clockTick(int t) {
         }
     }
     tick = t + 1;
+}
+
+// ═══════════ STOCHASTIC MODE ═══════════
+// Playground: left → right = predictable → unpredictable, top → bottom = long, slow moves → short fragments.
+// Tap = one sequence per armed voice. Hold = keeps rolling new sequences (stronger the longer you hold), fading out
+// after release. Double-tap = latch. In QUANT, steps start and end on the voice's DIV grid.
+const char* STEP_NAMES[NUM_STEP_TYPES] = { "HALF SPEED", "0.75X", "NEW RATES", "REV RATE", "REVERSE", "TO START", "SPLICE", "SUB-LOOP",
+    "MICRO", "STUTTER", "SHARDS", "RESONANCE", "GHOST", "FREEZE CLOUD", "MICRO STUTTER", "RATE L=R", "STUTTER (S)", "STUTTER + ENV", "PANS" };
+const double PRESSURE[NUM_PRESSURE] = { 0.3, 0.6, 1, 1.6, 2.6 };
+static const double CLOUD_SETS[6][3] = { { 1, 1.5, 0 }, { 0.5, 1, 1.5 }, { 0.75, 1, 1.333 }, { 1, 1.25, 1.5 }, { 0.5, 0.667, 1 }, { 0.375, 0.75, 1.5 } };
+static const int CLOUD_N[6] = { 2, 3, 3, 3, 3, 3 };
+static const double SIEVES[4][2] = { { 0, 0.06 }, { 0.04, 0.18 }, { 0.15, 1 }, { 0, 1 } };   // dark / mid / bright / any
+static const double PRATES[10] = { 0.25, 0.375, 0.5, 0.667, 0.75, 1, 1.25, 1.333, 1.5, 2 };
+
+// step types per region (repeats = weighting; reverse is rare by design)
+static std::vector<StepType> stepPool(double wild, double shortv) {
+    if (wild < 0.3) return shortv < 0.5
+        ? std::vector<StepType>{ ST_HALF, ST_SLOW, ST_RATE, ST_RATE, ST_LINK, ST_RES, ST_RES, ST_RES, ST_RES, ST_CLOUD, ST_CLOUD, ST_START }
+        : std::vector<StepType>{ ST_MICRO, ST_MICRO, ST_STUTTER, ST_HOLD, ST_HOLD, ST_SHARDS, ST_SHARDS, ST_RES, ST_RES, ST_BUZZ, ST_CLOUD, ST_RATE, ST_START };
+    if (wild < 0.7) return shortv < 0.5
+        ? std::vector<StepType>{ ST_RATE, ST_RATE, ST_LINK, ST_LOOP, ST_RES, ST_RES, ST_RES, ST_RES, ST_CLOUD, ST_CLOUD, ST_SHARDS, ST_GHOST, ST_GHOST, ST_HOLDENV, ST_JUMP, ST_REV }
+        : std::vector<StepType>{ ST_STUTTER, ST_MICRO, ST_HOLD, ST_HOLD, ST_HOLDENV, ST_SHARDS, ST_SHARDS, ST_RES, ST_RES, ST_BUZZ, ST_BUZZ, ST_GHOST, ST_GHOST, ST_RATE, ST_RATE, ST_JUMP };
+    return shortv < 0.5
+        ? std::vector<StepType>{ ST_RATE, ST_RATE, ST_LINK, ST_RES, ST_RES, ST_RES, ST_RES, ST_CLOUD, ST_CLOUD, ST_SHARDS, ST_HOLDENV, ST_HOLDENV, ST_LOOP, ST_JUMP, ST_PAN, ST_REVRATE }
+        : std::vector<StepType>{ ST_STUTTER, ST_STUTTER, ST_MICRO, ST_HOLD, ST_HOLD, ST_HOLDENV, ST_HOLDENV, ST_SHARDS, ST_SHARDS, ST_RES, ST_RES, ST_RES, ST_BUZZ, ST_BUZZ, ST_CLOUD, ST_RATE, ST_RATE, ST_JUMP, ST_PAN };
+}
+// each cell has 3 fixed variants (which steps, in which order) for this session: related but different
+void Controller::buildCells() {
+    for (int cell = 0; cell < 64; cell++) {
+        const int cx = cell % 8, cy = cell / 8; const double wild = cx / 7.0, shortv = cy / 7.0;
+        const auto pool = stepPool(wild, shortv);
+        for (int k = 0; k < 3; k++) {
+            CellVariant& cv = cells[cell][k];
+            cv.n = seeded(cell * 7 + k) < 0.35 + 0.4 * wild ? 3 : 2;
+            for (int i = 0; i < cv.n; i++) cv.t[i] = pool[(size_t)std::floor(seeded(cell * 31 + k * 5 + i * 13) * (double)pool.size())];
+        }
+    }
+}
+void Controller::makeSequence(int cell, VoiceCtl& vo, Sequence& q) {
+    const int cx = cell % 8, cy = cell / 8; const double wild = cx / 7.0, shortv = cy / 7.0;
+    const CellVariant& variant = cells[cell][rndi(3)];
+    const bool qn = clockAlive();
+    const double spt = 60 / (bpm > 0 ? bpm : 120) / PPQN;                    // seconds per clock tick
+    q = Sequence(); q.active = true; q.cell = cell; q.n = variant.n; q.quant = qn; q.i = -1; q.pending = true;
+    for (int i = 0; i < variant.n; i++) {
+        const StepType type = variant.t[i];
+        double sec = (3.5 - 3.1 * shortv) * (0.5 + rnd());                    // long rows ≈ 1.7–5 s, short rows ≈ 0.2–0.6 s
+        if (wild > 0.6) sec *= 0.6 + rnd() * 1.2;
+        if (type == ST_BUZZ) sec = 1 + rnd() * 2;                              // micro stutter: 1–3 s periods
+        if (type == ST_CLOUD) sec = std::max(sec, 1.2);                        // let a freeze cloud bloom
+        if (type == ST_HOLDENV) sec = 2 + rnd() * 2;                           // S+E: room for the 1–3 s ramp
+        if (type == ST_HOLD) sec = std::max(sec, 0.25);
+        Step st; st.type = type; st.sec = sec;
+        if (qn) {
+            const int unit = wild < 0.3 && shortv < 0.5 ? PPQN : DIVS[vo.div].t;   // predictable + long: whole beats
+            st.ticks = std::max(unit, (int)std::lround(sec / spt / unit) * unit);
+        }
+        st.dur = qn ? st.ticks * spt : sec;
+        q.steps[i] = st;
+    }
+}
+void Controller::launch(VoiceCtl& vo, int cell) {
+    if (!vo.armed) return;
+    if (!vo.seq.active) { vo.seqBase[0] = vo.hr[0]; vo.seqBase[1] = vo.hr[1]; vo.hasSeqBase = true; }   // the rate to come back to
+    makeSequence(cell, vo, vo.seq);
+    pg[cell].flashAt = nowMs;
+    if (!vo.seq.quant) nextStep(vo);                 // FREE: start now; QUANT: start on the next DIV tick
+}
+void Controller::clearTemps(VoiceCtl& vo) {
+    auto& e = eng(vo); auto& t = vo.seqTmp;
+    if (t.micro) { vo.micro = false; e.micro(false); }
+    if (t.grain) { GrainCmd g; g.on = false; e.grain(g); }
+    if (t.res) e.res(false);
+    if (t.ghost) e.ghost(false);
+    if (t.stut) { StutCmd m; m.on = false; e.stut(m); }
+    if (t.loop) { setLoop(vo.v, vo.home[0], vo.home[1], true); vo.loopBars = vo.homeBars; }
+    t = SeqTmp();
+}
+void Controller::settle(VoiceCtl& vo) {              // after a sequence: back to normal
+    clearTemps(vo);
+    const double b0 = vo.hasSeqBase ? vo.seqBase[0] : 1, b1 = vo.hasSeqBase ? vo.seqBase[1] : 1;
+    int b = -1; for (int i = 0; i < 5; i++) if (BRATES[i] == std::fabs(b0)) b = i; vo.bpos = b >= 0 ? b : 3;
+    setRates(vo, b0, b1);
+    vo.seq.active = false;
+}
+void Controller::nextStep(VoiceCtl& vo) {
+    Sequence& q = vo.seq; if (!q.active) return;
+    q.i++; q.pending = false;
+    if (q.i >= q.n) { settle(vo); return; }
+    const Step& st = q.steps[q.i];
+    clearTemps(vo);
+    applyStep(vo, st);
+    if (q.quant) q.left = st.ticks; else q.until = nowMs + st.sec * 1000;
+}
+void Controller::applyStep(VoiceCtl& vo, const Step& st) {
+    const double sg = vo.hr[0] < 0 ? -1 : 1, ls = vo.loopS, le = vo.loopE; auto& e = eng(vo);
+    auto pick = [&]() { return PRATES[rndi(10)]; };
+    switch (st.type) {
+        case ST_HALF: setRates(vo, 0.5 * sg, 0.5 * sg); break;
+        case ST_SLOW: setRates(vo, 0.75 * sg, 0.75 * sg); break;
+        case ST_RATE: { const double a = pick(); setRates(vo, a, pick()); break; }
+        case ST_REVRATE: { const double a = -pick(); setRates(vo, a, -pick()); break; }
+        case ST_REV: setRates(vo, -vo.hr[0], -vo.hr[1]); break;
+        case ST_START: e.jump(-1, ls, ls); break;
+        case ST_JUMP: { const double a = ls + rnd() * (le - ls); e.jump(-1, a, ls + rnd() * (le - ls)); break; }
+        case ST_LOOP: randomLoop(vo); vo.seqTmp.loop = true; break;
+        case ST_MICRO: case ST_STUTTER: {
+            const double anchor = ls + rnd() * std::max(0.0, le - ls - 0.25);
+            const double size = st.type == ST_STUTTER ? 0.03 + rnd() * 0.05 : 0.05 + rnd() * 0.2;
+            vo.micro = true; e.micro(true, true, anchor, size); vo.seqTmp.micro = true; break; }
+        case ST_SHARDS: {
+            GrainCmd g; g.on = true; g.shards = true; g.density = 1 + rnd() * 7; g.size = 0.005 + rnd() * 0.015; g.spray = 0;
+            const double r1 = pick(), r2 = pick(), r3 = pick(); g.rates = { r1, r2, r3 }; g.rev = 0;
+            const int sv = rndi(4); g.hasSieve = true; g.sieveLo = SIEVES[sv][0]; g.sieveHi = SIEVES[sv][1];
+            e.grain(g); vo.seqTmp.grain = true; break; }
+        case ST_RES: {                                 // RESONANCE: freeze the spectrum at head L
+            const double mix = 0.75 + rnd() * 0.25, jit = 0.1 + rnd() * 0.5;
+            const double drift = rnd() < 0.5 ? 0 : 0.1 + rnd() * 0.5;
+            const double dark = rnd() < 0.3 ? rnd() * 0.5 : 0;
+            e.res(true, mix, drift, jit, dark, true); vo.seqTmp.res = true; break; }
+        case ST_CLOUD: {                               // big frozen grain cloud, full stereo width
+            GrainCmd g; g.on = true; g.freeze = true; g.density = 60 + rnd() * 80; g.size = 0.15 + rnd() * 0.15; g.spray = 0.03 + rnd() * 0.15;
+            const int cs = rndi(6); g.rates.assign(CLOUD_SETS[cs], CLOUD_SETS[cs] + CLOUD_N[cs]); g.rev = 0; g.width = 1; g.detune = 6 + rnd() * 14;
+            e.grain(g); vo.seqTmp.grain = true; break; }
+        case ST_BUZZ: {                                // 5–20 ms slices repeated, fading in or out over the step
+            StutCmd m; m.on = true; m.size = 0.005 + rnd() * 0.015; m.dur = st.dur; m.shape = rnd() < 0.5 ? 1 : 2; m.hop = 0.08 + rnd() * 0.3; m.jit = 0.3;
+            e.stut(m); vo.seqTmp.stut = true; break; }
+        case ST_LINK: { const double r = pick(); setRates(vo, r, r); break; }
+        case ST_HOLD: case ST_HOLDENV: {               // S: the playhead loops 10–30 ms where it is; holdenv adds E's ramp
+            StutCmd m; m.on = true; m.size = 0.01 + rnd() * 0.02; m.dur = 1; m.shape = 0; m.hop = 1e9; m.jit = 0; m.exact = true; m.resume = true;
+            e.stut(m);
+            if (st.type == ST_HOLDENV) {
+                const bool up = rnd() < 0.5; const double ratio = up ? 3 + rnd() * 5 : 0.15 + rnd() * 0.2;
+                e.stutEnv(false, up ? 1 : -1, ratio, std::min(1 + rnd() * 2, st.dur * 0.8));
+                e.stutEnv(true);                       // ramp runs its own time, then holds
+            }
+            vo.seqTmp.stut = true; break; }
+        case ST_GHOST: { const double mix = 0.7 + rnd() * 0.3; e.ghost(true, mix, 0.4 + rnd() * 0.5); vo.seqTmp.ghost = true; break; }
+        case ST_PAN: setParam(vo.v, PR_PANL, -(0.2 + rnd() * 0.7)); setParam(vo.v, PR_PANR, 0.2 + rnd() * 0.7); break;
+        default: break;
+    }
+}
+double Controller::cellLevel(int c) const {
+    const PgCell& p = pg[c];
+    if (p.latched) return 1;
+    if (p.held) return std::min(1.0, 0.3 + (nowMs - p.t0) / 2500);
+    if (p.fading) return std::max(0.0, p.fs * (1 - (nowMs - p.ft0) / 3000));
+    return 0;
+}
+// FREE-mode step timing + hold/latch/fade probabilities (every 50 ms)
+void Controller::stochUpdate() {
+    for (auto& vo : vc) if (vo.seq.active && !vo.seq.quant && !vo.seq.pending && nowMs >= vo.seq.until) nextStep(vo);
+    if (mode != MODE_STOCH) return;
+    double act[192][2]; int na = 0;
+    for (int c = 0; c < 64; c++) {
+        PgCell& p = pg[c];
+        if (p.held) { act[na][0] = c; act[na++][1] = std::min(1.0, 0.3 + (nowMs - p.t0) / 2500); }
+        if (p.latched) { act[na][0] = c; act[na++][1] = 1; }
+        if (p.fading) { const double k = 1 - (nowMs - p.ft0) / 3000; if (k <= 0) p.fading = false; else { act[na][0] = c; act[na++][1] = p.fs * k; } }
+    }
+    if (!na) return;
+    for (auto& vo : vc) {
+        if (!vo.armed || vo.seq.active) continue;      // one sequence at a time per voice: holding chains them
+        double lam = 0; for (int i = 0; i < na; i++) lam += act[i][1] * (0.6 + 0.9 * ((int)act[i][0] % 8) / 7.0);
+        lam *= PRESSURE[vo.pressure];
+        if (rnd() < 1 - std::exp(-lam * 0.05)) {
+            double tot = 0; for (int i = 0; i < na; i++) tot += act[i][1];
+            double r = rnd() * tot; int cell = (int)act[0][0];
+            for (int i = 0; i < na; i++) { r -= act[i][1]; if (r <= 0) { cell = (int)act[i][0]; break; } }
+            launch(vo, cell);
+        }
+    }
+}
+// QUANT step timing: on every clock tick
+void Controller::stochTick(int t) {
+    for (auto& vo : vc) {
+        Sequence& q = vo.seq; if (!q.active || !q.quant) continue;
+        if (q.pending) { if (t % DIVS[vo.div].t == 0) nextStep(vo); continue; }
+        if (--q.left <= 0) nextStep(vo);
+    }
+}
+void Controller::pgKey(int cell, bool down) {
+    if (cell < 0 || cell >= 64) return;
+    PgCell& p = pg[cell];
+    if (down) {
+        if (lastTapCell == cell && nowMs - lastTapT < 320) {   // double-tap: latch / unlatch
+            p.latched = !p.latched; lastTapCell = -1; lastTapT = 0;
+            return;
+        }
+        lastTapCell = cell; lastTapT = nowMs;
+        p.held = true; p.t0 = nowMs; p.fading = false;
+        for (auto& vo : vc) launch(vo, cell);           // tap: one sequence on every armed voice
+    } else {
+        const bool wasHeld = p.held; const double t0 = p.t0; p.held = false;
+        if (wasHeld && nowMs - t0 > 250) { p.fading = true; p.ft0 = nowMs; p.fs = std::min(1.0, 0.3 + (nowMs - t0) / 2500); }
+    }
+}
+void Controller::setMode(Mode m) {
+    // (session 4: leaveClock / enterClock)
+    mode = m;
+    for (auto& p : pg) { p.held = p.latched = p.fading = false; }
+    if (m != MODE_STOCH) for (auto& vo : vc) if (vo.seq.active) settle(vo);
 }
 
 } // namespace bxl

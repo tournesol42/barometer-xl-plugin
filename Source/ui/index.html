@@ -31,16 +31,31 @@
   .lane.open .params { display:grid; }
   .pp { display:flex; align-items:center; gap:5px; font-size:8.5px; } .pp span:first-child { width:60px; color:var(--faint); letter-spacing:1px; } .pp b { font-family:Menlo,monospace; font-weight:400; font-size:9px; width:46px; color:var(--ink); }
   .keys-help { font-size:9px; color:var(--soft); letter-spacing:.5px; }
+  #stoch { display:none; } body.stoch #stoch { display:flex; gap:18px; align-items:flex-start; }
+  .pgrid { display:grid; grid-template-columns:repeat(8, 30px); grid-template-rows:repeat(8, 30px); gap:4px; }
+  .pgc { border-radius:6px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; }
+  .pgc.latched { box-shadow:0 0 0 2px var(--red) inset; }
+  .pgaxis { font-size:8px; letter-spacing:1.5px; color:var(--faint); }
+  .pgv { display:flex; align-items:center; gap:5px; margin:6px 0; font-size:9px; letter-spacing:1px; color:var(--soft); }
+  .pgv .pr { width:16px; height:16px; border-radius:4px; background:#dcdcd9; cursor:pointer; } .pgv .pr.on { background:var(--ink); }
+  .pgv .busy { font-family:Menlo,monospace; font-size:9.5px; color:var(--red); width:150px; }
 </style></head>
 <body><div class="wrap">
-  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 2 TEST PAGE — lanes, commands, threshold rec, QUANT on Ableton's clock, gestures.</span>
+  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 3 TEST PAGE — lanes, commands, QUANT on Ableton's clock, gestures, STOCHASTIC playground.</span>
   <div class="card">
     <div class="row"><span class="dlab">HOST</span><span class="mono" id="host" style="width:300px">—</span>
+ <div class="b" id="mode" title="TAPE / STOCHASTIC (CLOCK comes in session 4)">TAPE</div>
       <div class="b" id="quant" title="FREE: actions fire at once. QUANT: actions and gestures snap to each lane's DIV, REC punches in/out on bar lines, Ableton play/stop starts/stops the lanes">FREE</div>
       <span class="sep"></span><span class="dlab">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:64px;white-space:nowrap">−∞</span>
       <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:64px;white-space:nowrap">−∞</span>
       <div class="b on" id="mon">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
     <div class="row keys-help">Keyboard (selected lane, ↑ ↓ to select): F R + − ! $ 1 P L M · S and E held · space = PLAY · enter = REC. REC held 2 s = threshold rec · CLR held 1 s = clear. Click a lane name twice to show its parameters.</div>
+  </div>
+  <div class="card" id="stoch" style="justify-content:flex-start">
+    <div><div class="row"><span class="dlab">PLAYGROUND</span><span class="pgaxis">← predictable · unpredictable →</span></div>
+      <div class="pgrid" id="pgrid"></div>
+      <div class="row pgaxis" style="max-width:270px">↑ long, slow moves · ↓ short fragments · tap = one sequence per armed lane · hold = keeps rolling · double tap = latch</div></div>
+    <div id="pgv" style="padding-top:22px"></div>
   </div>
   <div id="lanes"></div>
   <div class="card">
@@ -54,7 +69,7 @@
 <script>
 const be = window.__JUCE__ && window.__JUCE__.backend;
 const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
-const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20 };
+const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20, MODE: 21, PG: 22, ARM: 23, PRESSURE: 24 };
 const COMMANDS = [['F', 'FWD 1X'], ['R', 'REV 1X'], ['+', 'RATE UP'], ['-', 'RATE DN'], ['!', 'RND RATE'], ['$', 'RND L=R'], ['1', 'TO START'], ['P', 'RND POS'], ['L', 'RND LOOP'], ['M', 'MICRO'], ['S', 'STUTTER'], ['E', 'STUT ENV']];
 const RATES = [-2, -1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1, 2], RL = ['-2', '-1', '-.5', '-.25', '-.125', '.125', '.25', '.5', '1', '2'];
 const DIVN = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 BAR'];
@@ -101,6 +116,19 @@ for (let v = 0; v < 4; v++) {
   L.querySelectorAll('[data-p]').forEach(sl => { sl.oninput = () => { send(C.PARAM, v, +sl.dataset.p, +sl.value); L.querySelector(`[data-pv="${sl.dataset.p}"]`).textContent = PARAMS[+sl.dataset.p][4](+sl.value); }; });
   document.getElementById('lanes').appendChild(L);
 }
+// ── STOCHASTIC playground ──
+const pgrid = document.getElementById('pgrid');
+for (let c = 0; c < 64; c++) { const d = document.createElement('div'); d.className = 'pgc'; d.id = 'pgc' + c;
+  hold(d, () => send(C.PG, 0, c, 1), () => send(C.PG, 0, c, 0)); pgrid.appendChild(d); }
+for (let v = 0; v < 4; v++) {
+  const r = el(`<div class="pgv"><span class="lab" style="width:50px">LANE ${v + 1}</span><div class="b" data-k="arm">ARM</div><span class="dlab" style="margin-left:6px">PRESSURE</span>
+    ${[0, 1, 2, 3, 4].map(i => `<span class="pr" data-pr="${i}"></span>`).join('')}<span class="busy" data-k="busy"></span></div>`);
+  r.querySelector('[data-k=arm]').onpointerdown = () => send(C.ARM, v);
+  r.querySelectorAll('[data-pr]').forEach(b => b.onpointerdown = () => send(C.PRESSURE, v, +b.dataset.pr));
+  document.getElementById('pgv').appendChild(r);
+}
+let mode = 0;
+document.getElementById('mode').onpointerdown = () => send(C.MODE, 0, mode === 1 ? 0 : 1);
 function selectLane(v) { SEL = v; document.querySelectorAll('.lane').forEach((l, i) => l.classList.toggle('sel', i === v)); }
 selectLane(0);
 // keyboard → selected lane (same keys as the browser version)
@@ -140,6 +168,18 @@ if (be) be.addEventListener('status', s => {
     document.getElementById(id + 'd').textContent = M[k] < -90 ? '−∞' : M[k].toFixed(1) + ' dB';
   }
   const now = performance.now();
+  mode = s.mode; document.body.classList.toggle('stoch', mode === 1);
+  const mb = document.getElementById('mode'); mb.textContent = mode === 1 ? 'STOCHASTIC' : 'TAPE'; mb.classList.toggle('on', mode === 1);
+  if (s.cells) s.cells.forEach((vars, c) => document.getElementById('pgc' + c).title = vars.join('\n'));
+  if (mode === 1) {
+    s.pg.forEach((lv, c) => { const d = document.getElementById('pgc' + c), f = s.pgf[c];
+      d.classList.toggle('latched', lv < 0);
+      d.style.background = lv < 0 || lv > 0 ? `rgba(27,27,27,${(0.25 + 0.65 * (lv < 0 ? 1 : lv)).toFixed(2)})` : f > 0 ? `rgba(224,62,45,${(0.2 + 0.6 * f).toFixed(2)})` : ''; });
+    document.querySelectorAll('.pgv').forEach((r, v) => { const x = s.voices[v];
+      r.querySelector('[data-k=arm]').classList.toggle('on', x.armed);
+      r.querySelectorAll('[data-pr]').forEach(b => b.classList.toggle('on', +b.dataset.pr <= x.pressure));
+      r.querySelector('[data-k=busy]').textContent = x.seq ? '● ' + (x.seqStep || 'WAITING FOR GRID') : ''; });
+  }
   s.voices.forEach((x, v) => {
     const L = document.getElementById('lane' + v), q = sel => L.querySelector(sel);
     q('[data-k=play]').classList.toggle('on', x.p);

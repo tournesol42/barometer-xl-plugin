@@ -43,6 +43,7 @@ void BarometerEditor::timerCallback() {
     const UiState u = proc.readUi();
     juce::DynamicObject::Ptr o = new juce::DynamicObject();
     o->setProperty("bpm", u.bpm); o->setProperty("ppq", u.ppq); o->setProperty("playing", u.hostPlaying); o->setProperty("quant", u.quant);
+    o->setProperty("mode", u.mode);
     o->setProperty("tick", u.tick); o->setProperty("mon", u.monOn); o->setProperty("in", u.inPk); o->setProperty("out", u.outPk);
     juce::Array<juce::var> vs;
     for (const auto& v : u.v) {
@@ -55,9 +56,14 @@ void BarometerEditor::timerCallback() {
         x->setProperty("ph", v.phase); x->setProperty("tape", v.tapePk); x->setProperty("vo", v.out);
         juce::Array<juce::var> ps; for (double pv : v.params) ps.add(pv); x->setProperty("params", ps);
         juce::Array<juce::var> fl; for (auto f : v.flash) fl.add((int)f); x->setProperty("flash", fl);
+        x->setProperty("armed", v.armed); x->setProperty("pressure", v.pressure); x->setProperty("seq", v.seqActive);
+        x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
         vs.add(juce::var(x.get()));
     }
     o->setProperty("voices", vs);
+    juce::Array<juce::var> pl, pf; for (int c = 0; c < 64; c++) { pl.add(u.pgLatched[c] ? -1.0 : (double)u.pgLvl[c]); pf.add((double)u.pgFlash[c]); }
+    o->setProperty("pg", pl); o->setProperty("pgf", pf);
+    if (++cellsTick % 30 == 1) o->setProperty("cells", juce::JSON::parse(proc.cellsJson()));   // the playground's step names (tooltips)
     web->emitEventIfBrowserIsVisible("status", juce::var(o.get()));
 #else
     repaint();

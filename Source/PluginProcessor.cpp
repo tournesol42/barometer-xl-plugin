@@ -61,6 +61,10 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_DLY_FB: delay->fb(c.a, c.b); break;
         case C_DLY_ENGINE: delay->engine(c.a != 0); break;
         case C_DLY_OTIS_RATE: { const double r[2] = { c.a, c.a }; delay->otis(nullptr, r, -1); break; }
+        case C_MODE: { const auto m = (bxl::Mode)juce::jlimit(0, 1, (int)c.a); C.setMode(m); delay->engine(m != bxl::MODE_CLOCK); break; }
+        case C_PG: C.pgKey((int)c.a, c.b != 0); break;
+        case C_ARM: C.toggleArm(v); break;
+        case C_PRESSURE: C.setPressure(v, (int)c.a); break;
         default: break;
     }
 }
@@ -138,7 +142,11 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         u.out = std::max(u.out, voiceOut[v]); voiceOut[v] = 0;
         for (int p = 0; p < bxl::NUM_PARAMS; p++) u.params[p] = vo.params[p];
         for (int k = 0; k < bxl::NUM_COMMANDS; k++) u.flash[k] = vo.flash[k];
+        u.armed = vo.armed; u.pressure = vo.pressure; u.seqActive = vo.seq.active; u.seqCell = vo.seq.cell;
+        u.seqStep = vo.seq.active && vo.seq.i >= 0 && vo.seq.i < vo.seq.n ? (int)vo.seq.steps[vo.seq.i].type : -1;
     }
+    ui.mode = C.mode;
+    for (int c = 0; c < 64; c++) { ui.pgLvl[c] = (float)C.cellLevel(c); ui.pgFlash[c] = (float)C.cellFlash(c); ui.pgLatched[c] = C.pg[c].latched; }
     ui.quant = C.quant; ui.hostPlaying = C.hostPlaying; ui.monOn = monOn; ui.bpm = bpm; ui.ppq = ppq; ui.tick = C.tick;
     ui.inPk = std::max(ui.inPk, inPk); ui.outPk = std::max(ui.outPk, outPk); inPk = outPk = 0;
 }
@@ -147,6 +155,17 @@ UiState BarometerProcessor::readUi() {
     UiState s = ui;
     ui.inPk = ui.outPk = 0; for (auto& v : ui.v) v.out = 0;   // peaks since the last read
     return s;
+}
+
+juce::String BarometerProcessor::cellsJson() {
+    if (!ctl) return "[]";
+    juce::Array<juce::var> cells;
+    for (int c = 0; c < 64; c++) {
+        juce::Array<juce::var> vars;
+        for (int k = 0; k < 3; k++) { juce::StringArray st; const auto& cv = ctl->cells[c][k]; for (int i = 0; i < cv.n; i++) st.add(bxl::STEP_NAMES[cv.t[i]]); vars.add(st.joinIntoString(" → ")); }
+        cells.add(vars);
+    }
+    return juce::JSON::toString(cells, true);
 }
 
 // State: versioned from the start, so sets saved with this build still open after updates
