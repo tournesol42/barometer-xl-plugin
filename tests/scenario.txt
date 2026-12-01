@@ -1,0 +1,32 @@
+# t(sec) command args...   — shared by the JS and C++ parity runners
+0 loop 0 2
+0 p pre 0.5
+0 p rec 1
+0 p playing 1
+2.5 rate 1.5 -0.75
+3.5 jump 0.7 0.7
+4.0 p quality 0.3
+4.5 p quality 0.95
+4.8 p quality 0
+4.8 pitch 2 0.5 0.1
+5.8 pitch 1 1 0.1
+6.0 stut 1 1 0 0.01 0.2 0 2 0
+6.5 stut 0
+6.8 grain 1 20 0.1 0.3 0.3 1 10 0
+7.8 grain 0
+8.3 res 1 0.5 0.2 0
+9.3 res 0
+9.8 ghost 1 0.6
+10.8 ghost 0
+11.2 micro 1
+12.2 micro 0
+12.4 grain 1 30 0.03 0 0 0.7 0 1
+13.4 grain 0
+13.6 stut 1 0 1 0.015 0.1 0.3 1 1
+13.7 stutenv 1 3 1.0
+14.6 stutenv_rel
+14.8 stut 0
+15.2 p rec 0
+15.2 p envOn 1
+15.2 p envThr 0.3
+16.0 end

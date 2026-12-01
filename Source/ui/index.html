@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Barometer XL</title>
+<style>
+  :root { --ink:#2a2a28; --soft:#6b6b67; --faint:#a3a39e; --red:#d8443a; --panel:#f4f4f2; }
+  body { margin:0; background:#e6e6e3; font-family: -apple-system, Helvetica, sans-serif; color:var(--ink); user-select:none; }
+  .wrap { padding:16px 18px; }
+  h1 { font-size:13px; letter-spacing:4px; font-weight:600; margin:0 0 4px; }
+  .sub { font-size:10px; letter-spacing:1px; color:var(--soft); margin-bottom:12px; }
+  .card { background:var(--panel); border-radius:16px; padding:10px 14px; margin-bottom:10px; box-shadow:0 2px 10px rgba(0,0,0,.08); }
+  .row { display:flex; align-items:center; gap:7px; margin:6px 0; font-size:9px; letter-spacing:1px; color:var(--soft); flex-wrap:wrap; }
+  .lab { width:64px; font-family:Menlo,monospace; font-size:11px; color:var(--ink); }
+  .b { padding:6px 9px; border-radius:7px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; font-size:8.5px; letter-spacing:1px; }
+  .b.on { background:linear-gradient(160deg,#3a3a38,#242422); color:#f2f2f0; }
+  .b.rec.on { background:linear-gradient(160deg,#e8574a,#c9382c); color:#fff; }
+  .bar { width:180px; height:6px; border-radius:3px; background:#ddd; position:relative; overflow:hidden; }
+  .bar i { position:absolute; top:0; bottom:0; width:3px; background:var(--red); }
+  .mono { font-family:Menlo,monospace; font-size:10px; color:var(--ink); }
+  input[type=range] { width:90px; accent-color: var(--red); }
+  .meter { width:120px; height:5px; background:#ddd; border-radius:3px; overflow:hidden; } .meter i { display:block; height:100%; background:var(--ink); width:0; }
+  .dlab { color:var(--faint); letter-spacing:2px; margin-right:4px; }
+</style></head>
+<body><div class="wrap">
+  <h1>BAROMETER XL</h1>
+  <div class="sub">PLUGIN · SESSION 1 TEST PAGE — engine, audio in/out, host transport. The full interface comes in the next sessions.</div>
+  <div class="card">
+    <div class="row"><span class="dlab">HOST</span><span class="mono" id="host">—</span>
+      <span class="dlab" style="margin-left:18px">IN</span><div class="meter"><i id="mi"></i></div><span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div></div>
+  </div>
+  <div class="card" id="voices"></div>
+  <div class="card">
+    <div class="row"><span class="dlab">DELAY</span>
+      <div class="b" id="eng">OTIS</div>
+      <span>TIME</span><input type="range" id="dt" min="0.05" max="1.5" step="0.005" value="0.375"><span class="mono" id="dtv">0.375 s</span>
+      <span>FEEDBACK</span><input type="range" id="dfb" min="0" max="1" step="0.01" value="0.4"><span class="mono" id="dfbv">40</span>
+      <span>SPEED</span><span id="osp"></span></div>
+  </div>
+</div>
+<script>
+const be = window.__JUCE__ && window.__JUCE__.backend;
+const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
+const C = { PLAY: 1, REC: 2, CLEAR: 3, RATE: 4, SEND: 5, LOOP: 6, DLY_TIME: 7, DLY_FB: 8, DLY_ENGINE: 9, DLY_OTIS_RATE: 10 };
+const st = [0, 1, 2, 3].map(() => ({ p: false, r: false, rate: 1, len: 8 }));
+const RATES = [-2, -1, -0.5, 0.5, 1, 2];
+const el = (h) => { const d = document.createElement('div'); d.innerHTML = h.trim(); return d.firstChild; };
+for (let v = 0; v < 4; v++) {
+  const r = el(`<div class="row"><span class="lab">VOICE ${v + 1}</span>
+    <div class="b" data-k="play">PLAY</div><div class="b rec" data-k="rec">REC</div><div class="b" data-k="clr">CLEAR</div>
+    <span class="dlab" style="margin-left:8px">RATE</span>${RATES.map(x => `<div class="b" data-rate="${x}">${x}</div>`).join('')}
+    <span class="dlab" style="margin-left:8px">LOOP</span>${[2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
+    <span class="dlab" style="margin-left:8px">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
+    <div class="bar"><i></i></div></div>`);
+  r.querySelector('[data-k=play]').onpointerdown = () => { st[v].p = !st[v].p; send(C.PLAY, v, st[v].p ? 1 : 0); };
+  r.querySelector('[data-k=rec]').onpointerdown = () => { st[v].r = !st[v].r; send(C.REC, v, st[v].r ? 1 : 0); };
+  r.querySelector('[data-k=clr]').onpointerdown = () => send(C.CLEAR, v);
+  r.querySelectorAll('[data-rate]').forEach(b => b.onpointerdown = () => { st[v].rate = +b.dataset.rate; send(C.RATE, v, st[v].rate, st[v].rate); ui(); });
+  r.querySelectorAll('[data-len]').forEach(b => b.onpointerdown = () => { st[v].len = +b.dataset.len; send(C.LOOP, v, 0, st[v].len); ui(); });
+  r.querySelector('[data-k=send]').oninput = e => send(C.SEND, v, +e.target.value);
+  document.getElementById('voices').appendChild(r);
+}
+let otis = true, sp = 0;
+document.getElementById('eng').onpointerdown = () => { otis = !otis; send(C.DLY_ENGINE, 0, otis ? 1 : 0); ui(); };
+const dt = document.getElementById('dt'), dfb = document.getElementById('dfb');
+dt.oninput = () => { send(C.DLY_TIME, 0, +dt.value, +dt.value * 1.333); document.getElementById('dtv').textContent = (+dt.value).toFixed(3) + ' s'; };
+dfb.oninput = () => { send(C.DLY_FB, 0, +dfb.value, +dfb.value); document.getElementById('dfbv').textContent = Math.round(dfb.value * 100); };
+const osp = document.getElementById('osp');
+[-12, -5, 0, 7, 12].forEach(s => { const b = el(`<div class="b" style="display:inline-block;margin-right:4px">${s > 0 ? '+' + s : s}</div>`); b.onpointerdown = () => { sp = s; send(C.DLY_OTIS_RATE, 0, Math.pow(2, s / 12)); ui(); }; b.dataset.s = s; osp.appendChild(b); });
+function ui() {
+  document.querySelectorAll('#voices .row').forEach((r, v) => {
+    r.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('on', +b.dataset.rate === st[v].rate));
+    r.querySelectorAll('[data-len]').forEach(b => b.classList.toggle('on', +b.dataset.len === st[v].len));
+  });
+  document.getElementById('eng').textContent = otis ? 'OTIS (TAPE/STOCH)' : 'CLOCK DELAY'; document.getElementById('eng').classList.toggle('on', otis);
+  osp.querySelectorAll('.b').forEach(b => b.classList.toggle('on', +b.dataset.s === sp));
+}
+ui();
+if (be) be.addEventListener('status', s => {
+  document.getElementById('host').textContent = `${s.playing ? 'PLAYING' : 'STOPPED'} · ${(+s.bpm).toFixed(2)} BPM · beat ${(+s.ppq).toFixed(2)} · bar ${Math.floor(s.ppq / 4) + 1}`;
+  document.getElementById('mi').style.width = Math.min(100, s.in * 100) + '%'; document.getElementById('mo').style.width = Math.min(100, s.out * 100) + '%';
+  document.querySelectorAll('#voices .row').forEach((r, v) => {
+    const x = s.voices[v]; r.querySelector('.bar i').style.left = Math.min(100, x.ph / x.le * 100) + '%';
+    r.querySelector('[data-k=play]').classList.toggle('on', x.p); r.querySelector('[data-k=rec]').classList.toggle('on', x.r);
+  });
+});
+</script></body></html>

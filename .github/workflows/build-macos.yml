@@ -1,0 +1,38 @@
+name: Build macOS (AU + VST3)
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (universal: Apple Silicon + Intel)
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Build
+        run: cmake --build build --config Release --target BarometerXL_AU BarometerXL_VST3 -- -quiet
+      - name: Ad-hoc sign
+        run: |
+          cd build/BarometerXL_artefacts/Release
+          codesign --force --deep --sign - "AU/Barometer XL.component"
+          codesign --force --deep --sign - "VST3/Barometer XL.vst3"
+      - name: Validate AU (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/BarometerXL_artefacts/Release/AU/Barometer XL.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -a | grep -i dy93 || true
+          auval -strict -v aumf Bxl1 Dy93 | tail -40
+      - name: Package
+        run: |
+          cd build/BarometerXL_artefacts/Release
+          mkdir -p ../../../dist
+          ditto -c -k --keepParent "AU/Barometer XL.component" "../../../dist/Barometer-XL-AU.zip"
+          ditto -c -k --keepParent "VST3/Barometer XL.vst3" "../../../dist/Barometer-XL-VST3.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Barometer-XL-macOS-${{ github.run_number }}
+          path: dist/*.zip

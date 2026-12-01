@@ -1,0 +1,5 @@
+build/
+dist/
+tests/*.f32
+tests/runcpp
+*.DS_Store
