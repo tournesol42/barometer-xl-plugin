@@ -23,7 +23,13 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Session 7: full HTML interface wired to the processor (state mirror), waveforms/reels.
 - Session 8: state save/restore of everything (tapes optional), polish, Ableton testing fixes.
 
-## Open questions for Tommy
-- Dry signal: the browser had a MONITOR (live input to output). As an insert effect, should the plugin pass the dry
-  input through (with a level), or output only the tapes + delay?
-- Save the tape audio inside the Ableton set (large: up to 4 × 64 s stereo), or only the settings?
+## Decisions (Tommy, 2026-12-02)
+- MONITOR stays: dry input through, on/off + level (in Build 4+).
+- Tapes are NOT saved in the set for now (he records the output to another track).
+- Later wish: each lane (1–4) on its own output, so each can be recorded to its own Ableton audio track.
+  To check first: whether Live gives an *audio effect* plugin's extra output buses their own routing
+  (Live may only do this for instrument plugins; if so, an instrument variant with sidechain input is the route).
+
+## Session 1 testing in Ableton (Build 6)
+- Loads as AU, host tempo/position shown, MONITOR works, record + playback confirmed (TAPE −17 dB, OUT −24 dB).
+- Install/update: CI publishes a release per build; `install.sh` installs it (Claude runs it via osascript).
