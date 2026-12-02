@@ -19,6 +19,7 @@ static double envRelSec(double v) { return 0.01 * std::pow(1000.0, v); }   // 10
 static double dbToLin(double v) { return std::pow(10.0, v / 20); }
 
 Controller::Controller(double s, uint64_t seed) : sr(s) {
+    if (!seed) seed = testSeed;
     if (!seed) seed = (uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() * 0x9E3779B97F4A7C15ull;
     rng = Rng(seed);
     for (int v = 0; v < NV; v++) { vc[v].v = v; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def; }

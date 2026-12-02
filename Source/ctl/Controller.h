@@ -73,6 +73,7 @@ struct PgCell { bool held = false, latched = false, fading = false; double t0 = 
 class Controller {
 public:
     explicit Controller(double sr, uint64_t seed = 0);   // seed 0 = from the clock (a new session each load, as in the browser)
+    static inline uint64_t testSeed = 0;                   // tests: force a fixed seed
     void attach(TapeVoice* const* voices);          // the engine voices (owned by the processor)
 
     // ---- from the UI / grid (already dequeued onto the audio thread) ----

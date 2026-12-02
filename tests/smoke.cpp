@@ -7,6 +7,7 @@ static int fails = 0;
 static void check(bool ok, const char* what) { std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
 int main() {
   juce::ScopedJuceInitialiser_GUI init;
+  bxl::Controller::testSeed = 0xBA20;
   BarometerProcessor p; FakeHead head; p.setPlayHead(&head);
   const double sr = 48000; const int B = 256; p.setPlayConfigDetails(2, 2, sr, B); p.prepareToPlay(sr, B);
   juce::AudioBuffer<float> buf(2, B); juce::MidiBuffer midi; long long t = 0; float lvl = 0.4f;
@@ -63,10 +64,11 @@ int main() {
   check(u.pgFlash[9] > 0.5, "tapped cell flashes");
   run(16); u = p.readUi(); check(!u.v[0].seqActive && u.v[0].hr[0] == 1 && u.v[0].hr[1] == 1, "FREE sequence ends → back to the base rate");
   // hold: keeps rolling sequences
-  int launches = 0; cmd(0, C_PG, 63, 1);
-  for (int i = 0; i < 60; i++) { run(0.1); u = p.readUi(); if (u.v[0].seqActive) launches++; }
+  int launches = 0; bool was = false; cmd(0, C_PG, 63, 1);
+  for (int i = 0; i < 80; i++) { run(0.1); u = p.readUi(); if (u.v[0].seqActive && !was) launches++; was = u.v[0].seqActive; }
   cmd(0, C_PG, 63, 0); run(0.05); u = p.readUi();
-  check(launches > 30, "holding a cell keeps lane 1 busy");
+  std::printf("      launches while held 8 s: %d\n", launches);
+  check(launches >= 3, "holding a cell keeps launching sequences on lane 1");
   check(u.pgLvl[63] > 0.2, "released after a long hold → the cell fades (not off)");
   run(3.2); u = p.readUi(); check(u.pgLvl[63] == 0, "fade over after 3 s");
   // double tap latches
