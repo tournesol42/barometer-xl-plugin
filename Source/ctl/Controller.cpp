@@ -22,7 +22,8 @@ Controller::Controller(double s, uint64_t seed) : sr(s) {
     if (!seed) seed = testSeed;
     if (!seed) seed = (uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() * 0x9E3779B97F4A7C15ull;
     rng = Rng(seed);
-    for (int v = 0; v < NV; v++) { vc[v].v = v; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def; }
+    for (int v = 0; v < NV; v++) { vc[v].v = v; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def;
+        for (auto& f : vc[v].flashAt) f = -1e9; for (auto& f : vc[v].ckFlashAt) f = -1e9; }
     pgSeed = std::floor(rnd() * 1e6);
     buildCells();
 }
@@ -99,7 +100,7 @@ void Controller::runCommand(VoiceCtl& vo, char k, bool up) {
         if (k == 'E' && vo.stutE) { vo.stutE = false; eng(vo).stutEnv(true); }                                    // E released
         return;
     }
-    for (int i = 0; i < NUM_COMMANDS; i++) if (COMMAND_KEYS[i] == k) vo.flash[i]++;
+    for (int i = 0; i < NUM_COMMANDS; i++) if (COMMAND_KEYS[i] == k) { vo.flash[i]++; vo.flashAt[i] = nowMs; }
     const double ls = vo.loopS, le = vo.loopE;
     switch (k) {
         case 'F': vo.bpos = 3; setRates(vo, 1, 1); break;
@@ -533,6 +534,7 @@ void Controller::setMode(Mode m) {
     if (delay) { delay->engine(otOn()); otSend(); }
     for (auto& p : pg) { p.held = p.latched = p.fading = false; }
     if (m != MODE_STOCH) for (auto& vo : vc) if (vo.seq.active) settle(vo);
+    if (m != MODE_CLOCK) dlyPage = false;
 }
 
 // ═══════════ CLOCK MODE ═══════════
@@ -611,7 +613,7 @@ void Controller::clockKey(int v, char k, bool down) {
     VoiceCtl& vo = vc[v]; auto& c = vo.ck;
     if (down && isHold(k)) c.held[(int)k] = true;
     if (!down) { if (!isHold(k) || !c.held[(int)k]) return; c.held[(int)k] = false; }
-    for (int i = 0; i < NUM_CK; i++) if (CLOCK_KEYS[i] == k && down) c.flash[i]++;
+    for (int i = 0; i < NUM_CK; i++) if (CLOCK_KEYS[i] == k && down) { c.flash[i]++; vo.ckFlashAt[i] = nowMs; }
     if (clockOn() && CK_QT[c.qi]) { if (c.nq < (int)c.q.size()) c.q[(size_t)c.nq++] = { k, down }; }
     else clockRun(vo, k, down);                     // OFF = right away
 }
@@ -895,6 +897,126 @@ void Controller::dlyTick(int t) {
         if (std::fabs(sec[0] - dly.sentSec[0]) > 0.004 * sec[0] || std::fabs(sec[1] - dly.sentSec[1]) > 0.004 * sec[1]) {
             dly.sentSec[0] = sec[0]; dly.sentSec[1] = sec[1]; delay->time(sec, 0.25); otSend(); }
     }
+}
+
+// ═══════════ GRID ═══════════
+// TAPE / CLOCK: two rows per lane. TAPE row 1 = commands, row 2 = PLAY REC CLR G·REC G·PLAY ENV + 10 rate keys.
+// CLOCK row 1 = the 13 CLOCK keys, row 2 = PLAY REC CLR G·REC G·PLAY ENV + note values, DOT, TRI; key (15,0) → page 2.
+// STOCH: left half = lanes (ARM + 5-key PRESSURE / PLAY REC CLR), right half = the 8×8 playground.
+void Controller::gridKey(int x, int y, bool down) {
+    if (x < 0 || x > 15 || y < 0 || y > 7) return;
+    if (mode == MODE_STOCH) { stochGridKey(x, y, down); return; }
+    const int v = y >> 1; VoiceCtl& vo = vc[v];
+    if (mode == MODE_CLOCK && dlyPage) { delayGridKey(x, y, down); return; }
+    if (mode == MODE_CLOCK && x == 15 && y == 0) { if (down) dlyPage = true; return; }   // → delay page
+    if (mode == MODE_CLOCK) {
+        if ((y & 1) == 0) { if (x < NUM_CK) clockKey(v, CLOCK_KEYS[x], down); return; }
+        if (x >= 6 && x <= 13) { if (down) ckNote(v, x - 6); return; }
+        if (x >= 14) return;
+    }
+    if ((y & 1) == 0) {
+        if (x < NUM_COMMANDS) { const char k = COMMAND_KEYS[x];
+            if (down || k == 'S' || k == 'E') { Action a; a.k = k; a.up = !down; userAction(v, a); } }
+        return;
+    }
+    if (x == 2) { if (down) clearDown(v); else clearUp(v); return; }
+    if (x == 1) { if (down) recDown(v); else recUp(v); return; }
+    if (!down) return;
+    if (x == 0) togglePlay(v);
+    else if (x == 3) toggleGestRec(v);
+    else if (x == 4) toggleGestPlay(v);
+    else if (x == 5) toggleEnv(v);
+    else if (x >= 6) { Action a; a.k = 0; a.r = x - 6; userAction(v, a); }
+}
+void Controller::stochGridKey(int x, int y, bool down) {
+    if (x >= 8) { pgKey(y * 8 + (x - 8), down); return; }
+    const int v = y >> 1;
+    if ((y & 1) == 0) {
+        if (!down) return;
+        if (x == 0) toggleArm(v); else if (x >= 1 && x <= 5) setPressure(v, x - 1);
+        return;
+    }
+    if (x == 2) { if (down) clearDown(v); else clearUp(v); return; }
+    if (x == 1) { if (down) recDown(v); else recUp(v); return; }
+    if (!down) return;
+    if (x == 0) togglePlay(v);
+}
+void Controller::delayGridKey(int x, int y, bool down) {
+    if (!down) return;
+    if (y == 0 || y == 1) { if (dly.free) dlySetFreeTime(y, 0.0005 * std::pow(8000.0, x / 15.0)); else dlySetDiv(y, x); }
+    else if (y == 7 && x == 0) dlyGCycle();
+    else if (y == 7 && x == 15) dlyPage = false;
+}
+static int recLv(const VoiceCtl& vo, double now) {
+    if (vo.thrArmed) return ((long long)(now / 500)) % 2 ? 15 : 2;
+    if (vo.recArm != ARM_NONE) return ((long long)(now / 150)) % 2 ? 15 : 4;
+    return vo.rec ? 15 : 3;
+}
+void Controller::tapeLEDs(uint8_t* L) const {
+    for (const auto& vo : vc) {
+        const int a = vo.v * 32, b = a + 16;
+        for (int i = 0; i < NUM_COMMANDS; i++) L[a + i] = (uint8_t)std::max(3, flashLv(vo.flashAt[i]));
+        if (vo.micro) L[a + 9] = 15;                   // M (the browser's index 10 was off by one after $ moved; M is key 9)
+        L[b] = vo.playing ? 12 : 3; L[b + 1] = (uint8_t)recLv(vo, nowMs); L[b + 2] = vo.clearAt >= 0 ? 15 : 2;
+        L[b + 3] = vo.gs.rec ? 15 : 2; L[b + 4] = vo.gs.play ? 12 : (vo.gs.nev ? 4 : 1);
+        const double env = voices[vo.v] ? voices[vo.v]->status.env : -1;
+        L[b + 5] = vo.envOn ? (uint8_t)(3 + std::lround(std::max(0.0, env) * 12)) : 2;
+        for (int i = 0; i < NUM_RATES; i++) L[b + 6 + i] = RATES[i] == 1 ? 2 : 1;
+        for (int i = 0; i < NUM_RATES; i++) if (RATES[i] == vo.hr[1]) L[b + 6 + i] = 8;   // R head
+        for (int i = 0; i < NUM_RATES; i++) if (RATES[i] == vo.hr[0]) L[b + 6 + i] = 15;  // L head
+    }
+}
+void Controller::clockLEDs(uint8_t* L) const {
+    for (const auto& vo : vc) {
+        const auto& c = vo.ck; const int a = vo.v * 32, b = a + 16;
+        for (int i = 0; i < NUM_CK; i++) {
+            const char k = CLOCK_KEYS[i]; int lv = std::max(3, flashLv(vo.ckFlashAt[i]));
+            if (isHold(k) && c.held[(int)k]) lv = 15;
+            if (k == 'H') { static const int H[3] = { 3, 9, 15 }; lv = H[c.half]; }
+            if (k == 'I' && c.pitchOn) lv = 12;
+            if (k == 'X' && c.shuffle) lv = 12;
+            if (k == 'G') { static const int G[3] = { 3, 8, 14 }; lv = G[c.glide]; }
+            L[a + i] = (uint8_t)lv;
+        }
+        L[b] = vo.playing ? 12 : 3; L[b + 1] = (uint8_t)recLv(vo, nowMs); L[b + 2] = vo.clearAt >= 0 ? 15 : 2;
+        L[b + 3] = vo.gs.rec ? 15 : 2; L[b + 4] = vo.gs.play ? 12 : (vo.gs.nev ? 4 : 1);
+        const double env = voices[vo.v] ? voices[vo.v]->status.env : -1;
+        L[b + 5] = vo.envOn ? (uint8_t)(3 + std::lround(std::max(0.0, env) * 12)) : 2;
+        for (int i = 0; i < 6; i++) L[b + 6 + i] = i == c.nv ? 15 : 3;
+        L[b + 12] = c.dot ? 12 : 2; L[b + 13] = c.tri ? 12 : 2;
+    }
+}
+void Controller::delayLEDs(uint8_t* L) const {   // page 2: L / R divisions (or free time), gesture key, back key
+    const bool blink = ((long long)(nowMs / 150)) % 2;
+    for (int h = 0; h < 2; h++) for (int x = 0; x < 16; x++) {
+        if (dly.free) { const int p = (int)std::lround(std::log(dly.ft[h] / 0.0005) / std::log(8000.0) * 15); L[h * 16 + x] = x == p ? 15 : x < p ? 6 : 1; }
+        else L[h * 16 + x] = dly.div[h] == x ? 15 : (dly.pend && dly.pendHasDiv[h] && dly.pendDiv[h] == x) ? (blink ? 12 : 4) : 2;
+    }
+    L[112] = dly.gs.rec ? (blink ? 15 : 5) : dly.gs.play ? 12 : (dly.gs.nev ? 4 : 2);
+    L[127] = 9;
+}
+void Controller::stochLEDs(uint8_t* L) const {
+    for (const auto& vo : vc) {
+        const int a = vo.v * 32, b = a + 16;
+        L[a] = vo.armed ? 12 : 2;
+        for (int i = 0; i < 5; i++) L[a + 1 + i] = i <= vo.pressure ? (uint8_t)(4 + i * 2) : 1;
+        if (vo.seq.active) L[a + 7] = (uint8_t)(6 + std::lround(6 * std::fabs(std::sin(nowMs / 120))));   // voice busy
+        L[b] = vo.playing ? 12 : 3; L[b + 1] = (uint8_t)recLv(vo, nowMs); L[b + 2] = vo.clearAt >= 0 ? 15 : 2;
+    }
+    for (int c = 0; c < 64; c++) {
+        const int x = 8 + c % 8, y = c / 8; const PgCell& p = pg[c]; int lv = 2;
+        if (p.latched) lv = 11 + (int)std::lround(4 * std::fabs(std::sin(nowMs / 250)));
+        else if (p.held) lv = 7 + (int)std::lround(8 * std::min(1.0, 0.3 + (nowMs - p.t0) / 2500));
+        else if (p.fading) lv = std::max(2, (int)std::lround(10 * p.fs * (1 - (nowMs - p.ft0) / 3000)));
+        lv = std::max(lv, (int)std::lround(cellFlash(c) * 15));
+        L[y * 16 + x] = (uint8_t)std::min(15, lv);
+    }
+}
+void Controller::gridLEDs(uint8_t* L) const {
+    std::fill(L, L + 128, (uint8_t)0);
+    if (mode == MODE_STOCH) stochLEDs(L);
+    else if (mode == MODE_CLOCK) { if (dlyPage) delayLEDs(L); else { clockLEDs(L); L[15] = 9; } }
+    else tapeLEDs(L);
 }
 
 } // namespace bxl

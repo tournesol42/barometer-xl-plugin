@@ -16,6 +16,14 @@ int main() {
       t += B; p.processBlock(buf, midi); if (head.playing) head.ppq += B / sr * head.bpm / 60; pk = std::max(pk, buf.getMagnitude(0, B)); } return pk; };
   auto cmd = [&](int v, int type, double a = 0, double b = 0) { p.push({ v, type, a, b }); };
   p.push({ 0, C_MON, 0, 0 });                                        // monitor off: measure tape output only
+  // ── GRID via serialosc (fake serialosc from tests/fake_serialosc.py, if it is running) ──
+  if (std::getenv("BXL_GRID_TEST")) {
+    for (int i = 0; i < 70; i++) { juce::MessageManager::getInstance()->runDispatchLoopUntil(40); run(0.04); }   // message loop for OSC + LED timer
+    auto u = p.readUi(); check(u.gridOn, "grid: found via serialosc and claimed");
+    check(u.v[1].playing, "grid key (0,3) = PLAY on lane 2");
+    check(u.leds[48] == 12, "grid LED for lane 2 PLAY = 12");
+    std::printf(fails ? "GRID FAIL\n" : "GRID OK\n"); return fails;
+  }
 
   // FREE recording: short REC press starts play + rec, second press stops
   cmd(0, C_SETLOOP, 0, 1); cmd(0, C_REC_DOWN); cmd(0, C_REC_UP); run(1.1);
@@ -155,6 +163,7 @@ int main() {
   cmd(0, C_DLY_DIV, 13); run(0.6); u = p.readUi(); const int d1 = u.dly.div[0];
   run(2.1); u = p.readUi(); check(d1 == 13 && u.dly.div[0] == 3, "delay gesture replays the snapshot recall next bar");
   (void)gStart; head.playing = false; run(0.05);
+
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 
   std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;

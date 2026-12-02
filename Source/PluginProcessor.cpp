@@ -8,9 +8,12 @@ BarometerProcessor::BarometerProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
     juce::PropertiesFile::Options o; o.applicationName = "Barometer XL"; o.filenameSuffix = ".settings"; o.folderName = "Days93"; o.osxLibrarySubFolder = "Application Support";
     settings = std::make_unique<juce::PropertiesFile>(o);
+    grid = std::make_unique<GridLink>();
+    grid->onKey = [this](int x, int y, bool down) { push({ down ? 1 : 0, C_GRID_KEY, (double)x, (double)y }); };
+    grid->getLeds = [this](uint8_t* L) { const juce::SpinLock::ScopedLockType lk(uiLock); std::memcpy(L, ui.leds, 128); };
     startTimer(2000); timerCallback();
 }
-BarometerProcessor::~BarometerProcessor() { stopTimer(); for (auto& m : midiIns) m->stop(); }
+BarometerProcessor::~BarometerProcessor() { stopTimer(); grid.reset(); for (auto& m : midiIns) m->stop(); }
 void BarometerProcessor::timerCallback() {
     // MIDI fader mapping: restore once the engine exists, save when it changes (encoded as ch*128+cc, −1 = none)
     if (ctl) {
@@ -105,6 +108,7 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_OT_LOCK: C.otSetLock(c.a != 0); break;
         case C_OT_SLEW: C.otSetSlew(c.a); break;
         case C_OT_LEARN: C.otLearn(0); break;
+        case C_GRID_KEY: C.gridKey((int)c.a, (int)c.b, c.voice != 0); break;
         case C_OT_MAP: { const int m = (int)c.a; C.dly.o.hasMap = m >= 0; C.dly.o.mapCh = m / 128; C.dly.o.mapCc = m % 128; break; }
         default: break;
     }
@@ -198,7 +202,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
     }
-    ui.mode = C.mode; ui.dly = C.dly;
+    ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;
     for (int c = 0; c < 64; c++) { ui.pgLvl[c] = (float)C.cellLevel(c); ui.pgFlash[c] = (float)C.cellFlash(c); ui.pgLatched[c] = C.pg[c].latched; }
     ui.quant = C.quant; ui.hostPlaying = C.hostPlaying; ui.monOn = monOn; ui.bpm = bpm; ui.ppq = ppq; ui.tick = C.tick;
     ui.inPk = std::max(ui.inPk, inPk); ui.outPk = std::max(ui.outPk, outPk); inPk = outPk = 0;

@@ -43,7 +43,7 @@ void BarometerEditor::timerCallback() {
     const UiState u = proc.readUi();
     juce::DynamicObject::Ptr o = new juce::DynamicObject();
     o->setProperty("bpm", u.bpm); o->setProperty("ppq", u.ppq); o->setProperty("playing", u.hostPlaying); o->setProperty("quant", u.quant);
-    o->setProperty("mode", u.mode);
+    o->setProperty("mode", u.mode); o->setProperty("grid", u.gridOn); o->setProperty("dlyPage", u.dlyPage);
     o->setProperty("tick", u.tick); o->setProperty("mon", u.monOn); o->setProperty("in", u.inPk); o->setProperty("out", u.outPk);
     juce::Array<juce::var> vs;
     for (const auto& v : u.v) {

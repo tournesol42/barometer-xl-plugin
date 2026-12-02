@@ -50,6 +50,7 @@ target_link_libraries(BarometerXL PRIVATE
   juce::juce_audio_utils
   juce::juce_gui_extra
   juce::juce_dsp
+  juce::juce_osc
   PUBLIC
   juce::juce_recommended_config_flags
   juce::juce_recommended_lto_flags)
@@ -58,6 +59,6 @@ target_link_libraries(BarometerXL PRIVATE
 if(BXL_SMOKE)
   juce_add_console_app(BxlSmoke PRODUCT_NAME "BxlSmoke")
   target_sources(BxlSmoke PRIVATE tests/smoke.cpp Source/PluginProcessor.cpp Source/dsp/TapeVoice.cpp Source/dsp/DelayEngine.cpp Source/ctl/Controller.cpp)
-  target_compile_definitions(BxlSmoke PRIVATE JUCE_WEB_BROWSER=0 BXL_WEB_UI=0 BXL_NO_EDITOR=1 JucePlugin_Name="BarometerXL" JUCE_USE_CURL=0)
-  target_link_libraries(BxlSmoke PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_utils juce::juce_dsp)
+  target_compile_definitions(BxlSmoke PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 BXL_WEB_UI=0 BXL_NO_EDITOR=1 JucePlugin_Name="BarometerXL" JUCE_USE_CURL=0)
+  target_link_libraries(BxlSmoke PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_utils juce::juce_dsp juce::juce_osc)
 endif()

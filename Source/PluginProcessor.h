@@ -6,6 +6,7 @@
 #include "dsp/TapeVoice.h"
 #include "dsp/DelayEngine.h"
 #include "ctl/Controller.h"
+#include "GridLink.h"
 #include <atomic>
 #include <memory>
 
@@ -30,7 +31,8 @@ enum CmdType {
     C_DLY_LINK, C_DLY_FBJ /* h, a = held */, C_DLY_FLT /* a = −1..1 */, C_DLY_CLR /* a = L, b = R */, C_DLY_GLIDE /* a */,
     C_DLY_FREE /* a */, C_DLY_FT /* h, a = seconds */, C_SNAP_DOWN /* a = slot */, C_SNAP_UP /* a */, C_DLY_GREC, C_DLY_GPLAY,
     C_OT_SPEED /* a = semitones (free) */, C_OT_SEMI /* a */, C_OT_NOTE /* a = 0..11 */, C_OT_FLIP, C_OT_MUL /* a = factor */,
-    C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */ };
+    C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */,
+    C_GRID_KEY         /* a = x, b = y, voice = down */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -38,7 +40,7 @@ struct UiVoice {
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
 };
-struct UiState { bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
+struct UiState { uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
 class BarometerProcessor : public juce::AudioProcessor, private juce::Timer, private juce::MidiInputCallback {
 public:
@@ -89,6 +91,7 @@ private:
     std::vector<std::unique_ptr<juce::MidiInput>> midiIns; juce::StringArray midiOpen;
     // the Otis MIDI fader mapping is kept between sessions (the browser used localStorage)
     std::unique_ptr<juce::PropertiesFile> settings; int savedMap = -2;
+    std::unique_ptr<GridLink> grid;
     juce::AbstractFifo ccFifo{ 256 }; std::array<std::array<int, 3>, 256> ccs;
     void publish(double bpm, double ppq);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BarometerProcessor)

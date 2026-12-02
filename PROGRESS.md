@@ -53,8 +53,16 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Smoke test: +15 delay checks (61 total, all pass). Test page v5: full delay panel (CLOCK) + Otis row (TAPE/STOCH).
 - Grid page 2 (delay divisions + gesture) moves to session 6 with the grid.
 
+## Session 6 — 2026-12-02 ✔
+- Grid via serialosc (Homebrew service `sh.brew.serialosc`, started on Tommy's Mac): `GridLink` discovers the grid
+  (/serialosc/list + notify, hot-plug), claims it (/sys/port, /sys/host, /sys/prefix /bxl), keys → command queue →
+  controller; LEDs as two 8×8 level maps at 60 Hz, only changed quadrants. Rediscovers every 2 s while no grid.
+- Controller: gridKey (TAPE / STOCH / CLOCK + delay page 2 via key 15,0; back = 15,7) and all LED pages 1:1 (blink rates,
+  167 ms command flash decay, playground levels). Fixed a browser LED bug: MICRO lit the S key instead of M.
+- Test: fake serialosc (tests/fake_serialosc.py) → discovery, key press, LED map verified.
+- Note: the browser version needs serialosc stopped again (`brew services stop serialosc`).
+
 ## Next
-- Session 6: grid via serialosc (OSC/UDP), all LED pages.
 - Session 7: full HTML interface wired to the processor (state mirror), waveforms/reels.
 - Session 8: state save/restore of everything (tapes optional), polish, Ableton testing fixes.
 

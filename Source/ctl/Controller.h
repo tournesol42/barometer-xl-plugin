@@ -92,6 +92,8 @@ struct VoiceCtl {
     int bpos = 3; double hr[2] = { 1, 1 };
     bool micro = false; double microSize = 0; bool stut = false, stutE = false;
     uint32_t flash[NUM_COMMANDS] = {};              // press counters (the UI flashes a key when its count changes)
+    double flashAt[NUM_COMMANDS];                  // last press (ms) for the grid's decaying flash
+    double ckFlashAt[13];
     int div = 1;
     std::array<Action, 64> queue; int nq = 0;
     double home[2] = { 0, 8 }; int homeBars = 0;
@@ -150,6 +152,10 @@ public:
     void midiCC(int status, int cc, int val);       // any MIDI input: the Otis speed fader
     void dlySendAll();                              // push the whole delay state to the engine
     DlyState dly;
+    // GRID (monome 16×8, via serialosc): keys in, LED levels (0–15, row-major 16 wide) out
+    void gridKey(int x, int y, bool down);
+    void gridLEDs(uint8_t* L) const;
+    bool dlyPage = false;                           // CLOCK mode: grid page 2 (delay divisions)
     void pgKey(int cell, bool down);                 // playground key (grid or screen)
     void toggleArm(int v) { vc[v].armed = !vc[v].armed; }
     void setPressure(int v, int p) { vc[v].pressure = std::max(0, std::min(NUM_PRESSURE - 1, p)); }
@@ -239,6 +245,10 @@ private:
     double otLen(int h) const;
     void otSend();
     void otRequant();
+    void stochGridKey(int x, int y, bool down);
+    void stochLEDs(uint8_t* L) const; void clockLEDs(uint8_t* L) const; void delayLEDs(uint8_t* L) const; void tapeLEDs(uint8_t* L) const;
+    void delayGridKey(int x, int y, bool down);
+    int flashLv(double at) const { return (int)std::lround(15 * std::max(0.0, 1 - (nowMs - at) / 167.0)); }
 };
 
 } // namespace bxl

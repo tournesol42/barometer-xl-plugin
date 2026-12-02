@@ -52,13 +52,14 @@
   .pgv .busy { font-family:Menlo,monospace; font-size:9.5px; color:var(--red); width:150px; }
 </style></head>
 <body><div class="wrap">
-  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 5 TEST PAGE — modes on Ableton's clock, delay bus (clock delay + Otis).</span>
+  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 6 TEST PAGE — modes on Ableton's clock, delay bus, monome grid via serialosc.</span>
   <div class="card">
     <div class="row"><span class="dlab">HOST</span><span class="mono" id="host" style="width:300px">—</span>
  <div class="b" id="mode" title="TAPE → STOCHASTIC → CLOCK">TAPE</div>
       <div class="b" id="quant" title="FREE: actions fire at once. QUANT: actions and gestures snap to each lane's DIV, REC punches in/out on bar lines, Ableton play/stop starts/stops the lanes">FREE</div>
       <span class="sep"></span><span class="dlab">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:64px;white-space:nowrap">−∞</span>
       <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:64px;white-space:nowrap">−∞</span>
+      <span class="mono" id="gridst" title="monome grid via serialosc">GRID —</span>
       <div class="b on" id="mon">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
     <div class="row keys-help">Keyboard (selected lane, ↑ ↓ to select): F R + − ! $ 1 P L M · S and E held · CLOCK: 1 J B S E H I T V O X Z G (B S E O Z J I held) · space = PLAY · enter = REC. REC held 2 s = threshold rec · CLR held 1 s = clear. Click a lane name twice to show its parameters.</div>
   </div>
@@ -264,6 +265,7 @@ if (be) be.addEventListener('status', s => {
     document.getElementById(id + 'd').textContent = M[k] < -90 ? '−∞' : M[k].toFixed(1) + ' dB';
   }
   const now = performance.now();
+  $('gridst').textContent = s.grid ? (s.dlyPage ? 'GRID ● DELAY PAGE' : 'GRID ●') : 'GRID — (serialosc?)'; $('gridst').style.color = s.grid ? 'var(--ink)' : 'var(--faint)';
   mode = s.mode; document.body.classList.toggle('stoch', mode === 1); document.body.classList.toggle('clock', mode === 2);
   const mb = document.getElementById('mode'); mb.textContent = ['TAPE', 'STOCHASTIC', 'CLOCK'][mode]; mb.classList.toggle('on', mode > 0);
   if (s.cells) s.cells.forEach((vars, c) => document.getElementById('pgc' + c).title = vars.join('\n'));
