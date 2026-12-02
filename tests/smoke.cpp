@@ -219,6 +219,14 @@ int main() {
     float pk = 0; for (float x : *r.tapeData(1, 0)) pk = std::max(pk, std::abs(x));
     check(pk > 0.05 && r.readUi().v[1].tapePk > 0.05, "tape loaded before prepareToPlay, at another sample rate (resampled)");
   }
+  { BarometerProcessor r; r.setPlayHead(&head); r.setPlayConfigDetails(2, 2, 44100, B); r.prepareToPlay(44100, B);   // Live: prepared at a default rate,
+    r.setStateInformation(mb.getData(), (int)mb.getSize());                                                          // state restored,
+    r.setPlayConfigDetails(2, 2, sr, B); r.prepareToPlay(sr, B);                                                     // then the real rate
+    juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); for (int i = 0; i < 20; i++) { b2.clear(); r.processBlock(b2, m2); }
+    float pk = 0; for (float x : *r.tapeData(1, 0)) pk = std::max(pk, std::abs(x));
+    const auto u2 = r.readUi();
+    check(pk > 0.05 && u2.v[1].tapePk > 0.05, "tape survives a sample-rate change right after loading");
+    check(std::abs(u2.v[2].params[bxl::PR_FILTER] - 0.37) < 1e-9, "control state survives it too"); }
   { BarometerProcessor e; e.setPlayConfigDetails(2, 2, sr, B); e.prepareToPlay(sr, B); juce::MemoryBlock m0; e.getStateInformation(m0);
     std::printf("      empty set state: %d bytes\n", (int)m0.getSize()); }
   cmd(0, C_MODE, 0); run(0.05);

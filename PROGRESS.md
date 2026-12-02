@@ -87,7 +87,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Encoded/decoded on the message thread, never the audio thread. Filled into the tapes right away, or in
   prepareToPlay if the set is loaded before audio starts. Resampled (Lagrange) if the set was saved at another rate.
 - Lanes come back stopped with their tape; PLAY plays it. Waveform and SIEVE features are rebuilt on load.
-- Smoke: 67 checks pass (tapes restored within 1.2e-7, load before prepareToPlay at 44.1 kHz, restored lane plays).
+- Smoke: 69 checks pass (tapes restored within 1.2e-7, load before prepareToPlay at 44.1 kHz, restored lane plays).
+- Fix (Tommy: "plays, but waveform not showing"): the editor resends all waveforms every 2 s (a one-off update sent
+  before the page listened was lost). Also: a sample-rate change (Live restores, then sets the rate) now carries the
+  tapes (resampled) and the control state into the rebuilt engine instead of dropping them.
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).

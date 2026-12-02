@@ -43,6 +43,18 @@ bool BarometerProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
 void BarometerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     // the engine is rebuilt only when the sample rate changes (the tapes survive transport / buffer-size changes)
     if (!delay || sampleRate != sr) {
+        if (delay) {                                             // rebuilt at a new rate: carry the tapes (resampled) and the control state over
+            for (int v = 0; v < NVX; v++) {
+                if (pendingTapes[(size_t)v] || !voices[v]) continue;
+                auto& vo = *voices[v]; const int len = vo.written(), tl = vo.tailLen(); if (len <= 0) continue;
+                auto pt = std::make_unique<PendingTape>(); pt->sr = sr;
+                pt->audio.setSize(2, len);
+                for (int h = 0; h < 2; h++) pt->audio.copyFrom(h, 0, vo.tape(h).data(), len);
+                if (tl > 0 && tl < (int)(2 * sr)) { pt->tail.setSize(2, tl); for (int h = 0; h < 2; h++) pt->tail.copyFrom(h, 0, vo.tape(h).data() + vo.tape(h).size() - (size_t)tl, tl); }
+                pendingTapes[(size_t)v] = std::move(pt);
+            }
+            if (!hasPendingLoad) { const auto st = bxlstate::capture(*ctl, monOn, monLvl); { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; } hasPendingLoad = true; }
+        }
         sr = sampleRate;
         bxl::TapeVoice* raw[NVX];
         for (int v = 0; v < NVX; v++) { voices[v] = std::make_unique<bxl::TapeVoice>(sr, 0x9E3779B97F4A7C15ull + (uint64_t)v * 7919); raw[v] = voices[v].get(); }
@@ -269,7 +281,7 @@ void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
     if (!st.isVoid()) t.setProperty("json", juce::JSON::toString(st, true), nullptr);
     // tapes: encoded here (message thread), never on the audio thread
     if (ctl) for (int v = 0; v < NVX; v++) {
-        if (!voices[v] || ctl->vc[v].tapeEmpty) continue;
+        if (!voices[v]) continue;
         const int len = voices[v]->written(); if (len <= 0) continue;
         auto enc = [&](int start, int n) { juce::MemoryBlock mb; juce::FlacAudioFormat fmt;
             std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(new juce::MemoryOutputStream(mb, false), sr, 2, 24, {}, 0));

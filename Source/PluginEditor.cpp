@@ -93,7 +93,8 @@ void BarometerEditor::timerCallback() {
     }
     juce::Array<juce::var> pl, pf; for (int c = 0; c < 64; c++) { pl.add(u.pgLatched[c] ? -1.0 : (double)u.pgLvl[c]); pf.add((double)u.pgFlash[c]); }
     o->setProperty("pg", pl); o->setProperty("pgf", pf);
-    if (++ovTick % 3 == 0) {   // waveform overviews, ≈10 Hz, only when a tape changed
+    if (++ovTick % 60 == 0) for (auto& x : ovSent) x = ~0u;   // resend every 2 s: an update sent before the page was listening would otherwise be lost
+    if (ovTick % 3 == 0) {     // waveform overviews, ≈10 Hz, only when a tape changed
         juce::Array<juce::var> ovs; bool any = false;
         for (int v = 0; v < bxl::NV; v++) { const auto b = proc.overviewB64(v, ovSent[v]); ovs.add(b); any |= b.isNotEmpty(); }
         if (any) o->setProperty("ov", ovs);
