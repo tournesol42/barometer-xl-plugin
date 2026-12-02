@@ -42,8 +42,18 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Smoke test: +13 CLOCK checks (44 total, all pass). Test page v4: mode cycle TAPE → STOCHASTIC → CLOCK, CLOCK keys,
   note values, Q per lane, pitch pair readout, keyboard.
 
+## Session 5 — 2026-12-02 ✔
+- Delay controller in the controller, 1:1: 16 clocked divisions per side landing on the next beat (JUMP/GLIDE), FREE time
+  0.5 ms–4 s (crossfades spaced ≥ 45 ms), feedback L/R with LINK keeping the gap, 0↔100 holds, DJ filter, 4 sends
+  (≈30 ms smoothing), CLR, 20 snapshots (tap = recall on the beat, hold 0.6 s = store), snapshot gestures (whole bars),
+  tempo follow once a bar. Engine switches CLOCK delay ↔ Otis with the mode.
+- Otis: scale (12 notes), speed in lit degrees −2…+2 oct (free speed with no notes), FLIP, ×2/÷2, TAPE/LOCK, SLEW.
+- MIDI fader: learn from Ableton's MIDI routed to the plugin AND from any MIDI input on the Mac (opened directly,
+  like the browser). The mapping is saved in ~/Library/Application Support/Days93/Barometer XL.settings.
+- Smoke test: +15 delay checks (61 total, all pass). Test page v5: full delay panel (CLOCK) + Otis row (TAPE/STOCH).
+- Grid page 2 (delay divisions + gesture) moves to session 6 with the grid.
+
 ## Next
-- Session 5: delay controller (divisions, free, snapshots, gestures, Otis scale/speed/MIDI fader, page 2).
 - Session 6: grid via serialosc (OSC/UDP), all LED pages.
 - Session 7: full HTML interface wired to the processor (state mirror), waveforms/reels.
 - Session 8: state save/restore of everything (tapes optional), polish, Ableton testing fixes.

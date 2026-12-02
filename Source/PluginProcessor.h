@@ -2,6 +2,7 @@
 // the audio thread between engine chunks (split on the host's 24-PPQN ticks), so it plays with the window closed.
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 #include "dsp/TapeVoice.h"
 #include "dsp/DelayEngine.h"
 #include "ctl/Controller.h"
@@ -17,13 +18,19 @@ enum CmdType {
     C_PARAM,           // a = param id, b = value (UI units)
     C_SETLOOP,         // a = start s, b = end s
     C_QUANT,           // a = 0/1
-    C_SEND, C_MON,     // send level / monitor (a = on, b = level)
-    C_DLY_TIME, C_DLY_FB, C_DLY_ENGINE, C_DLY_OTIS_RATE,
+    C_SEND, C_MON,     // send level (voice, a) / monitor (a = on, b = level)
+    C_DLY_DIV_UNUSED, C_DLY_FB, C_DLY_ENGINE_UNUSED, C_DLY_OTIS_RATE_UNUSED,
     C_MODE,            // a = 0 TAPE, 1 STOCH
     C_PG,              // a = cell, b = down
     C_ARM, C_PRESSURE, /* a = 0..4 */
     C_CK_KEY,          // a = key char code, b = down
-    C_CK_NOTE          /* a = 0..7 */ };
+    C_CK_NOTE,         /* a = 0..7 */
+    // delay bus (voice field = side h where it matters)
+    C_DLY_DIV,         // h, a = division index
+    C_DLY_LINK, C_DLY_FBJ /* h, a = held */, C_DLY_FLT /* a = −1..1 */, C_DLY_CLR /* a = L, b = R */, C_DLY_GLIDE /* a */,
+    C_DLY_FREE /* a */, C_DLY_FT /* h, a = seconds */, C_SNAP_DOWN /* a = slot */, C_SNAP_UP /* a */, C_DLY_GREC, C_DLY_GPLAY,
+    C_OT_SPEED /* a = semitones (free) */, C_OT_SEMI /* a */, C_OT_NOTE /* a = 0..11 */, C_OT_FLIP, C_OT_MUL /* a = factor */,
+    C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -31,12 +38,12 @@ struct UiVoice {
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
 };
-struct UiState { UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
+struct UiState { bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
-class BarometerProcessor : public juce::AudioProcessor {
+class BarometerProcessor : public juce::AudioProcessor, private juce::Timer, private juce::MidiInputCallback {
 public:
     BarometerProcessor();
-    ~BarometerProcessor() override = default;
+    ~BarometerProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -58,7 +65,8 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     void push(const Cmd& c);                     // from the UI thread
-    UiState readUi();                            // from the UI thread
+    UiState readUi();                            // from the UI thread (resets the meter peaks)
+    UiState peekUi();
     juce::String cellsJson();
     double headPos(int v, int h) const { return voices[v] ? voices[v]->headPos(h) : 0; }   // tests                    // the playground's step names per cell (fixed per session)
     static constexpr int kStateVersion = 1;
@@ -69,12 +77,19 @@ private:
     std::unique_ptr<bxl::TapeVoice> voices[NVX];
     std::unique_ptr<bxl::DelayEngine> delay;
     std::unique_ptr<bxl::Controller> ctl;
-    double sends[NVX] = {}; double monLvl = 0.8; bool monOn = true; float monG = 0.8f;
+    float sendG[NVX] = {}; double monLvl = 0.8; bool monOn = true; float monG = 0.8f;
     long long sampleClock = 0; int lastTick = INT32_MIN;
     juce::AudioBuffer<float> inBuf, vbuf, sendBuf, dlyOut;
     juce::AbstractFifo fifo{ 1024 }; std::array<Cmd, 1024> cmds;
     juce::SpinLock uiLock; UiState ui{}; double voiceOut[NVX] = {}; float inPk = 0, outPk = 0;
     void apply(const Cmd& c);
+    // MIDI CC from any of the Mac's MIDI inputs (as in the browser version) → lock-free queue → audio thread
+    void timerCallback() override;                 // (message thread) open newly connected MIDI inputs
+    void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
+    std::vector<std::unique_ptr<juce::MidiInput>> midiIns; juce::StringArray midiOpen;
+    // the Otis MIDI fader mapping is kept between sessions (the browser used localStorage)
+    std::unique_ptr<juce::PropertiesFile> settings; int savedMap = -2;
+    juce::AbstractFifo ccFifo{ 256 }; std::array<std::array<int, 3>, 256> ccs;
     void publish(double bpm, double ppq);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BarometerProcessor)
 };

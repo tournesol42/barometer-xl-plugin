@@ -68,6 +68,23 @@ void BarometerEditor::timerCallback() {
         vs.add(juce::var(x.get()));
     }
     o->setProperty("voices", vs);
+    {   // delay bus
+        const auto& d = u.dly; juce::DynamicObject::Ptr D = new juce::DynamicObject();
+        auto arr2 = [](const auto* a) { juce::Array<juce::var> r; r.add(a[0]); r.add(a[1]); return r; };
+        D->setProperty("div", arr2(d.div)); D->setProperty("fb", arr2(d.fb)); D->setProperty("link", d.link); D->setProperty("flt", d.flt);
+        juce::Array<juce::var> se; for (double x : d.sends) se.add(x); D->setProperty("sends", se);
+        D->setProperty("glide", d.glide); D->setProperty("cur", d.cur); D->setProperty("pend", juce::Array<juce::var>{ d.pend && d.pendHasDiv[0] ? d.pendDiv[0] : -1, d.pend && d.pendHasDiv[1] ? d.pendDiv[1] : -1 }); D->setProperty("free", d.free); D->setProperty("ft", arr2(d.ft));
+        D->setProperty("fbHeld", juce::Array<juce::var>{ d.fbHeld[0], d.fbHeld[1] });
+        juce::Array<juce::var> sn; for (const auto& x : d.snaps) sn.add(x.used); D->setProperty("snaps", sn);
+        D->setProperty("snapHeld", d.snapHeld); D->setProperty("flashStore", d.flashStore);
+        D->setProperty("grec", d.gs.rec); D->setProperty("gplay", d.gs.play); D->setProperty("gn", d.gs.nev);
+        const auto& ot = d.o; juce::DynamicObject::Ptr O = new juce::DynamicObject();
+        O->setProperty("sp", ot.sp[0]); O->setProperty("raw", ot.raw[0]); O->setProperty("flip", ot.flip[0]); O->setProperty("mul", ot.mul[0]); O->setProperty("lock", ot.lock);
+        O->setProperty("slew", ot.slew); juce::Array<juce::var> nt; for (bool b : ot.notes) nt.add(b); O->setProperty("notes", nt);
+        O->setProperty("learn", ot.learn >= 0); O->setProperty("map", ot.hasMap ? ot.mapCc : -1);
+        D->setProperty("o", juce::var(O.get()));
+        o->setProperty("dly", juce::var(D.get()));
+    }
     juce::Array<juce::var> pl, pf; for (int c = 0; c < 64; c++) { pl.add(u.pgLatched[c] ? -1.0 : (double)u.pgLvl[c]); pf.add((double)u.pgFlash[c]); }
     o->setProperty("pg", pl); o->setProperty("pgf", pf);
     if (++cellsTick % 30 == 1) o->setProperty("cells", juce::JSON::parse(proc.cellsJson()));   // the playground's step names (tooltips)

@@ -5,6 +5,7 @@
 // clear (hold 1 s), DIV, gestures (FREE in ms, QUANT in clock ticks), host transport start/stop.
 #pragma once
 #include "../dsp/TapeVoice.h"
+#include "../dsp/DelayEngine.h"
 #include <array>
 #include <cstdint>
 
@@ -62,6 +63,25 @@ struct CkState {
     uint32_t flash[NUM_CK] = {}; int qi = 2; double r0 = 1; int perm[32]; int permN = 0; bool freezeOn = false;
     bool jActive = false, combo = false; bool roll = false; double rollA = 0, rollLen = 0; int rollStage = 0;
 };
+// ── DELAY bus ──
+constexpr int NUM_DLY_DIVS = 16;
+struct DlyDiv { double b; const char* n; };
+extern const DlyDiv DLY_DIVS[NUM_DLY_DIVS];
+extern const char* OT_NOTES[12];
+struct OtisState { double sp[2] = { 0, 0 }, raw[2] = { 0, 0 }; bool flip[2] = { false, false }; double mul[2] = { 1, 1 }; bool lock = false; double slew = 0.1; bool notes[12]; int learn = -1; bool hasMap = false; int mapCh = 0, mapCc = 0; };
+struct DlySnap { bool used = false; int div[2]; double fb[2]; bool link; double flt; double sends[4]; bool free; double ft[2]; OtisState o; };
+struct DlyGestEv { int t; int kind; int slot; int div[2]; double ft[2]; };   // kind 0 = snapshot, 1 = divisions, 2 = free times
+struct DlyState {
+    int div[2] = { 8, 8 }; double fb[2] = { 0.4, 0.4 }; bool link = true; double fbOff = 0; double flt = 0; double sends[4] = { 0, 0, 0, 0 };
+    bool glide = false; DlySnap snaps[20]; int cur = -1;
+    bool pend = false; bool pendHasSnap = false; int pendSnap = 0; bool pendHasDiv[2] = { false, false }; int pendDiv[2] = { 0, 0 }; bool pendFromGesture = false;
+    double sentSec[2] = { 0, 0 }; bool fbHeld[2] = { false, false }; bool free = false; double ft[2] = { 0.25, 0.25 };
+    double ftLast = -1e9; bool ftPending = false;
+    int snapHeld = -1; double snapAt = 0; int flashStore = -1; double flashStoreAt = -1e9;
+    struct { bool rec = false, play = false; std::array<DlyGestEv, 256> ev; int nev = 0; int startT = 0, lenT = 0, playStart = 0; } gs;
+    OtisState o;
+    DlyState() { for (bool& n : o.notes) n = true; }
+};
 struct SeqTmp { bool micro = false, grain = false, res = false, ghost = false, stut = false, loop = false; };
 
 struct VoiceCtl {
@@ -90,7 +110,7 @@ class Controller {
 public:
     explicit Controller(double sr, uint64_t seed = 0);   // seed 0 = from the clock (a new session each load, as in the browser)
     static inline uint64_t testSeed = 0;                   // tests: force a fixed seed
-    void attach(TapeVoice* const* voices);          // the engine voices (owned by the processor)
+    void attach(TapeVoice* const* voices, DelayEngine* delay);   // the engine (owned by the processor)
 
     // ---- from the UI / grid (already dequeued onto the audio thread) ----
     void userAction(int v, Action a);
@@ -109,6 +129,27 @@ public:
     void ckNote(int v, int i);                       // note value 0–5, 6 = dotted, 7 = triplet
     // exact host position (ticks, fractional) at the start of the current engine chunk, set by the processor
     double tickPos = 0;
+    // DELAY bus (UI / grid)
+    void dlySetDiv(int h, int i);
+    void dlySetFb(int h, double v);
+    void dlyToggleLink();
+    void dlyFbJump(int h, bool on);
+    void dlySetFilter(double v);
+    void dlySetSend(int v, double x) { dly.sends[v] = std::max(0.0, std::min(1.0, x)); dly.cur = -1; }
+    void dlyClear(bool l, bool r) { if (delay) delay->clear(l, r); }
+    void dlySetGlide(bool g) { dly.glide = g; }
+    void dlySetFree(bool on);
+    void dlySetFreeTime(int h, double sec, bool fromGesture = false);
+    void dlySnapDown(int i); void dlySnapUp(int i);
+    void dlyGCycle(); void dlyGRec(); void dlyGPlay();
+    // Otis (TAPE / STOCH)
+    void otSetSpeed(double raw); void otSetSemi(double n); void otToggleNote(int i); void otFlip(); void otMul(double f);
+    void otSetLock(bool on) { dly.o.lock = on; dly.cur = -1; otSend(); }
+    void otSetSlew(double s) { dly.o.slew = s; dly.cur = -1; otSend(); }
+    void otLearn(int h) { dly.o.learn = dly.o.learn == h ? -1 : h; }
+    void midiCC(int status, int cc, int val);       // any MIDI input: the Otis speed fader
+    void dlySendAll();                              // push the whole delay state to the engine
+    DlyState dly;
     void pgKey(int cell, bool down);                 // playground key (grid or screen)
     void toggleArm(int v) { vc[v].armed = !vc[v].armed; }
     void setPressure(int v, int p) { vc[v].pressure = std::max(0, std::min(NUM_PRESSURE - 1, p)); }
@@ -131,7 +172,7 @@ public:
     double nowMs = 0;
 
 private:
-    double sr; TapeVoice* voices[NV] = {};
+    double sr; TapeVoice* voices[NV] = {}; DelayEngine* delay = nullptr;
     Rng rng{ 0x51ED2701ull };
     double rnd() { return rng.next(); }
     int rndi(int n) { return (int)std::floor(rnd() * n); }
@@ -182,6 +223,22 @@ private:
     void ckTimersMs();
     void enterClock(); void leaveClock();
     bool quantBefore = false;
+    // DELAY
+    double dlyBpm() const { return bpm > 0 ? bpm : 120; }
+    void dlySecs(double* out) const;
+    void dlySendTime(bool glide);
+    void dlySendFb();
+    void dlyQueuePend();
+    void dlyApplyPending();
+    void dlyStore(int i);
+    void dlyTick(int t);
+    void dlyUpdate();                               // ms timers: snapshot hold, free-time crossfade spacing
+    bool otOn() const { return mode != MODE_CLOCK; }
+    double otQuant(double semi) const;
+    double otRate(int h) const;
+    double otLen(int h) const;
+    void otSend();
+    void otRequant();
 };
 
 } // namespace bxl

@@ -120,6 +120,41 @@ int main() {
   // leave CLOCK: QUANT back to what it was
   cmd(0, C_MODE, 0); run(0.05); u = p.readUi(); check(u.mode == 0 && !u.quant, "leave CLOCK → QUANT restored (off)");
   head.playing = false; run(0.05);
+
+  // ── DELAY bus ──
+  head.playing = true; head.ppq = 200.1; run(0.02);
+  cmd(0, C_DLY_DIV, 3); run(0.01); u = p.readUi(); check(u.dly.div[0] == 8 && u.dly.pend, "delay division change waits for the next beat");
+  run(0.5); u = p.readUi(); check(u.dly.div[0] == 3 && !u.dly.pend, "… and lands on the beat (L = 4/7)");
+  cmd(1, C_DLY_FB, 0.7); run(0.01); u = p.readUi(); check(std::abs(u.dly.fb[0] - 0.7) < 1e-9 && std::abs(u.dly.fb[1] - 0.7) < 1e-9, "LINK: R follows L");
+  cmd(0, C_DLY_LINK); cmd(1, C_DLY_FB, 0.4); cmd(0, C_DLY_LINK); cmd(0, C_DLY_FB, 0.5); run(0.01); u = p.readUi();
+  check(std::abs(u.dly.fb[0] - 0.5) < 1e-9 && std::abs(u.dly.fb[1] - 0.2) < 1e-9, "unlink, move R, relink: the gap is kept (L 50 → R 20)");
+  // snapshots: hold 0.6 s stores, tap recalls on the next beat
+  cmd(0, C_SNAP_DOWN, 4); run(0.7); cmd(0, C_SNAP_UP, 4); run(0.01); u = p.readUi(); check(u.dly.snaps[4].used && u.dly.cur == 4, "snapshot 5 stored (held 0.6 s)");
+  cmd(0, C_DLY_DIV, 15); cmd(1, C_DLY_DIV, 0); cmd(0, C_DLY_FLT, -0.6); run(0.6); u = p.readUi(); check(u.dly.div[0] == 15 && u.dly.cur == -1, "changed after storing");
+  cmd(0, C_SNAP_DOWN, 4); cmd(0, C_SNAP_UP, 4); run(0.6); u = p.readUi();
+  check(u.dly.div[0] == 3 && u.dly.div[1] == 8 && u.dly.flt == 0 && u.dly.cur == 4, "tap snapshot 5 → recalled (on the beat)");
+  // Otis scale + speed
+  for (int i = 1; i < 12; i++) if (i != 7) cmd(0, C_OT_NOTE, i);      // R and 5 only
+  cmd(0, C_OT_SEMI, 7); run(0.01); u = p.readUi(); check(u.dly.o.sp[0] == 7 && u.dly.o.sp[1] == 7, "Otis: degree 5 → +7 on L and R");
+  cmd(0, C_OT_NOTE, 7); run(0.01); u = p.readUi(); check(u.dly.o.sp[0] == 0 || u.dly.o.sp[0] == 12, "5 switched off → speed snaps to the nearest lit note");
+  // MIDI learn through the host's MIDI buffer: CC 21 on channel 3
+  cmd(0, C_OT_NOTE, 7); cmd(0, C_OT_LEARN); run(0.01);
+  { juce::MidiBuffer mb; mb.addEvent(juce::MidiMessage::controllerEvent(3, 21, 127), 0); for (int i = 0; i < B; i++) { buf.setSample(0, i, 0); buf.setSample(1, i, 0); } p.processBlock(buf, mb); }
+  u = p.readUi(); check(u.dly.o.hasMap && u.dly.o.mapCc == 21 && u.dly.o.mapCh == 2 && u.dly.o.sp[0] == 24, "MIDI learn: CC 21 ch 3, top of the fader = +2 oct");
+  { juce::MidiBuffer mb; mb.addEvent(juce::MidiMessage::controllerEvent(3, 21, 0), 0); p.processBlock(buf, mb); }
+  u = p.readUi(); check(u.dly.o.sp[0] == -24, "fader bottom = −2 oct");
+  { juce::MidiBuffer mb; mb.addEvent(juce::MidiMessage::controllerEvent(3, 21, 64), 0); p.processBlock(buf, mb); }
+  u = p.readUi(); check(u.dly.o.sp[0] == 0, "fader middle = R (1×)");
+  // FREE time + snapshot gesture
+  cmd(0, C_DLY_FREE, 1); cmd(0, C_DLY_FT, 0.0123); run(0.1); u = p.readUi(); check(u.dly.free && std::abs(u.dly.ft[0] - 0.0123) < 1e-9, "FREE time 12.3 ms");
+  cmd(0, C_DLY_FREE, 0); run(0.02);
+  cmd(0, C_SNAP_DOWN, 0); run(0.7); cmd(0, C_SNAP_UP, 0); cmd(0, C_DLY_DIV, 13); run(0.6);
+  cmd(0, C_DLY_GREC); run(0.6); u = p.readUi(); const int gStart = u.dly.gs.startT;
+  cmd(0, C_SNAP_DOWN, 0); cmd(0, C_SNAP_UP, 0); run(2.0); cmd(0, C_DLY_GREC); run(0.05); u = p.readUi();
+  check(!u.dly.gs.rec && u.dly.gs.play && u.dly.gs.nev == 1 && u.dly.gs.lenT == 96, "delay gesture: 1 recall, 1 bar, playing");
+  cmd(0, C_DLY_DIV, 13); run(0.6); u = p.readUi(); const int d1 = u.dly.div[0];
+  run(2.1); u = p.readUi(); check(d1 == 13 && u.dly.div[0] == 3, "delay gesture replays the snapshot recall next bar");
+  (void)gStart; head.playing = false; run(0.05);
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 
   std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;

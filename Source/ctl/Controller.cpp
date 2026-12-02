@@ -26,8 +26,10 @@ Controller::Controller(double s, uint64_t seed) : sr(s) {
     pgSeed = std::floor(rnd() * 1e6);
     buildCells();
 }
-void Controller::attach(TapeVoice* const* vs) {
+void Controller::attach(TapeVoice* const* vs, DelayEngine* d) {
     for (int v = 0; v < NV; v++) voices[v] = vs[v];
+    delay = d;
+    dlySendAll();
     for (auto& vo : vc) { for (int p = 0; p < NUM_PARAMS; p++) sendParam(vo, p); sendLoop(vo); eng(vo).param(TapeVoice::P::playing, vo.playing); }
 }
 
@@ -292,6 +294,7 @@ void Controller::update(double now) {
     nowMs = now;
     if (nowMs - lastStochMs >= 50) { lastStochMs = nowMs; stochUpdate(); }
     ckTimersMs();
+    dlyUpdate();
     for (auto& vo : vc) {
         if (vo.recHoldAt >= 0 && nowMs >= vo.recHoldAt) { vo.recHoldAt = -1; armThr(vo); }
         if (vo.clearAt >= 0 && nowMs >= vo.clearAt) { vo.clearAt = -1; clearTape(vo.v); }
@@ -312,7 +315,7 @@ void Controller::clockTick(int t) {
     for (auto& vo : vc) if (vo.hasStopAt && t >= vo.stopAtT) { vo.hasStopAt = false; vo.recArm = ARM_NONE; finishTake(vo, t); }
     stochTick(t);
     clockModeTick(t);
-    // (session 5: dlyTick)
+    dlyTick(t);
     for (auto& vo : vc) {
         if (vo.nq && t % DIVS[vo.div].t == 0) {
             const int n = vo.nq; vo.nq = 0;
@@ -527,6 +530,7 @@ void Controller::setMode(Mode m) {
     const Mode was = mode;
     mode = m;
     if (m == MODE_CLOCK && was != MODE_CLOCK) enterClock();
+    if (delay) { delay->engine(otOn()); otSend(); }
     for (auto& p : pg) { p.held = p.latched = p.fading = false; }
     if (m != MODE_STOCH) for (auto& vo : vc) if (vo.seq.active) settle(vo);
 }
@@ -742,6 +746,155 @@ void Controller::leaveClock() {
         sendLoop(vo); sendParam(vo, PR_FADE); sendParam(vo, PR_RATESLEW);
     }
     setQuant(quantBefore);
+}
+
+// ═══════════ DELAY bus ═══════════
+// 16 divisions per side (straight + CC2's odd fractions), feedback L/R with link, DJ filter, a send per lane,
+// 20 snapshots. Division changes and snapshot recalls land on the next beat (JUMP or GLIDE).
+const DlyDiv DLY_DIVS[NUM_DLY_DIVS] = { { 1.0 / 4, "1/16" }, { 1.0 / 3, "1/8T" }, { 1.0 / 2, "1/8" }, { 4.0 / 7, "4/7" }, { 3.0 / 5, "3/5" },
+    { 2.0 / 3, "1/4T" }, { 3.0 / 4, "1/8." }, { 4.0 / 5, "4/5" }, { 1, "1/4" }, { 5.0 / 4, "5/16" }, { 4.0 / 3, "1/2T" },
+    { 3.0 / 2, "1/4." }, { 7.0 / 4, "7/16" }, { 2, "1/2" }, { 3, "1/2." }, { 4, "1 BAR" } };
+const char* OT_NOTES[12] = { "R", "m2", "M2", "m3", "M3", "4", "TT", "5", "m6", "M6", "m7", "M7" };
+
+// ── OTIS (TAPE / STOCH): tape-speed re-pitch, quantized to the notes switched on in SCALE ──
+double Controller::otQuant(double semi) const {
+    const auto& o = dly.o; bool any = false; for (bool n : o.notes) any |= n; if (!any) return semi;
+    double best = 0; bool has = false;
+    for (int n = -24; n <= 24; n++) if (o.notes[((n % 12) + 12) % 12] && (!has || std::fabs(n - semi) < std::fabs(best - semi))) { best = n; has = true; }
+    return best;
+}
+double Controller::otRate(int h) const { return (dly.o.flip[h] ? -1 : 1) * std::pow(2.0, dly.o.sp[h] / 12); }
+double Controller::otLen(int h) const {
+    double sec = (dly.free ? dly.ft[h] : DLY_DIVS[dly.div[h]].b * 60 / dlyBpm()) * dly.o.mul[h];
+    if (dly.o.lock) sec *= std::pow(2.0, dly.o.sp[h] / 12);
+    return std::min(21.0, sec);
+}
+void Controller::otSend() { if (!delay) return; const double len[2] = { otLen(0), otLen(1) }, rate[2] = { otRate(0), otRate(1) }; delay->otis(len, rate, dly.o.slew); }
+void Controller::otSetSpeed(double raw) { auto& o = dly.o; const double q = otQuant(raw); o.raw[0] = o.raw[1] = raw; o.sp[0] = o.sp[1] = q; dly.cur = -1; otSend(); }
+void Controller::otRequant() { auto& o = dly.o; for (int h = 0; h < 2; h++) o.raw[h] = o.sp[h] = otQuant(o.sp[h]); otSend(); }
+void Controller::otToggleNote(int i) { if (i < 0 || i > 11) return; dly.o.notes[i] = !dly.o.notes[i]; dly.cur = -1; otRequant(); }
+void Controller::otSetSemi(double n) { auto& o = dly.o; n = std::max(-24.0, std::min(24.0, n)); o.raw[0] = o.raw[1] = o.sp[0] = o.sp[1] = n; dly.cur = -1; otSend(); }
+void Controller::otFlip() { const bool f = !dly.o.flip[0]; dly.o.flip[0] = dly.o.flip[1] = f; dly.cur = -1; otSend(); }
+void Controller::otMul(double f) { auto& o = dly.o; const double m = std::max(1.0 / 16, std::min(16.0, o.mul[0] * f)); o.mul[0] = o.mul[1] = m; dly.cur = -1; otSend(); }
+// MIDI fader: MIDI learn, then that CC drives the speed (any input, any channel). With notes on, the fader steps
+// through every scale degree from −2 to +2 octaves; with none on, it is a free speed.
+void Controller::midiCC(int st, int cc, int v) {
+    if ((st & 0xF0) != 0xB0) return;
+    auto& o = dly.o; const int ch = st & 15;
+    if (o.learn >= 0) { o.hasMap = true; o.mapCh = ch; o.mapCc = cc; o.learn = -1; }
+    if (o.hasMap && o.mapCh == ch && o.mapCc == cc) {
+        int l[49], n = 0; for (int s2 = -24; s2 <= 24; s2++) if (o.notes[((s2 % 12) + 12) % 12]) l[n++] = s2;
+        if (n) otSetSemi(l[(int)std::lround(v / 127.0 * (n - 1))]); else otSetSpeed(-24 + 48 * v / 127.0);
+    }
+}
+
+void Controller::dlySecs(double* out) const { for (int h = 0; h < 2; h++) out[h] = dly.free ? dly.ft[h] : DLY_DIVS[dly.div[h]].b * 60 / dlyBpm(); }
+void Controller::dlySendTime(bool glide) {
+    if (!delay) return;
+    otSend();
+    double sec[2]; dlySecs(sec); dly.sentSec[0] = sec[0]; dly.sentSec[1] = sec[1];
+    delay->time(sec, glide ? 60 / dlyBpm() : 0);
+}
+void Controller::dlySendFb() {
+    if (!delay) return; double f[2];
+    for (int h = 0; h < 2; h++) f[h] = dly.fbHeld[h] ? (dly.fb[h] > 0 ? 0 : 1) : dly.fb[h];
+    delay->fb(f[0], f[1]);
+}
+void Controller::dlySendAll() {
+    if (!delay) return;
+    delay->engine(otOn()); otSend(); dlySendTime(false); dlySendFb(); delay->filter(dly.flt);
+}
+// things that land on the next beat: division changes and snapshot recalls
+void Controller::dlyQueuePend() { dly.pend = true; if (!clockOn()) dlyApplyPending(); }
+void Controller::dlyApplyPending() {
+    if (!dly.pend) return; dly.pend = false;
+    const bool fromG = dly.pendFromGesture; dly.pendFromGesture = false;
+    if (dly.pendHasSnap) {
+        dly.pendHasSnap = false;
+        const DlySnap& sn = dly.snaps[dly.pendSnap];
+        if (sn.used) {
+            for (int h = 0; h < 2; h++) { dly.div[h] = sn.div[h]; dly.fb[h] = sn.fb[h]; dly.ft[h] = sn.ft[h]; }
+            dly.link = sn.link; dly.fbOff = sn.fb[1] - sn.fb[0]; dly.flt = sn.flt; for (int v = 0; v < 4; v++) dly.sends[v] = sn.sends[v];
+            dly.free = sn.free; const int learn = dly.o.learn; const bool hm = dly.o.hasMap; const int mc = dly.o.mapCh, mcc = dly.o.mapCc;
+            dly.o = sn.o; dly.o.learn = learn; dly.o.hasMap = hm; dly.o.mapCh = mc; dly.o.mapCc = mcc;   // the MIDI mapping is not part of a snapshot
+            dly.cur = dly.pendSnap; dlySendAll(); dlySendTime(dly.glide);
+            if (dly.gs.rec && !fromG && dly.gs.nev < (int)dly.gs.ev.size()) { DlyGestEv e{}; e.t = tick - dly.gs.startT; e.kind = 0; e.slot = dly.pendSnap; dly.gs.ev[(size_t)dly.gs.nev++] = e; }
+        } else return;
+    }
+    if (dly.pendHasDiv[0] || dly.pendHasDiv[1]) {
+        for (int h = 0; h < 2; h++) if (dly.pendHasDiv[h]) { dly.div[h] = dly.pendDiv[h]; dly.pendHasDiv[h] = false; }
+        dlySendTime(dly.glide);
+        if (dly.gs.rec && !fromG && dly.gs.nev < (int)dly.gs.ev.size()) { DlyGestEv e{}; e.t = tick - dly.gs.startT; e.kind = 1; e.div[0] = dly.div[0]; e.div[1] = dly.div[1]; dly.gs.ev[(size_t)dly.gs.nev++] = e; }
+    }
+}
+void Controller::dlySetDiv(int h, int i) {
+    if (h < 0 || h > 1 || i < 0 || i >= NUM_DLY_DIVS) return;
+    dly.pendHasDiv[h] = true; dly.pendDiv[h] = i; dlyQueuePend();
+}
+// linked: the other side follows and keeps the gap it had when LINK was switched on (e.g. L 40 / R 70 stays 30 apart)
+void Controller::dlySetFb(int h, double v) {
+    v = std::max(0.0, std::min(1.0, v)); dly.fb[h] = v;
+    if (dly.link) dly.fb[1 - h] = std::max(0.0, std::min(1.0, v + (h == 0 ? dly.fbOff : -dly.fbOff)));
+    dly.cur = -1; dlySendFb();
+}
+void Controller::dlyToggleLink() { dly.link = !dly.link; if (dly.link) dly.fbOff = dly.fb[1] - dly.fb[0]; }
+void Controller::dlyFbJump(int h, bool on) { dly.fbHeld[h] = on; if (dly.link) dly.fbHeld[1 - h] = on; dlySendFb(); }
+void Controller::dlySetFilter(double v) { dly.flt = std::fabs(v) < 0.04 ? 0 : std::max(-1.0, std::min(1.0, v)); dly.cur = -1; if (delay) delay->filter(dly.flt); }
+void Controller::dlySetFree(bool on) { dly.free = on; dly.cur = -1; dly.pend = false; dly.pendHasSnap = dly.pendHasDiv[0] = dly.pendHasDiv[1] = false; dlySendTime(dly.glide); }
+// immediate; JUMP = crossfade (no pitch change), GLIDE = tape slide. Crossfades are spaced ≥ 45 ms while dragging.
+void Controller::dlySetFreeTime(int h, double sec, bool fromGesture) {
+    dly.ft[h] = std::max(0.0005, std::min(4.0, sec)); if (!fromGesture) dly.cur = -1;
+    if (dly.gs.rec && !fromGesture && dly.gs.nev < (int)dly.gs.ev.size()) { DlyGestEv e{}; e.t = tick - dly.gs.startT; e.kind = 2; e.ft[0] = dly.ft[0]; e.ft[1] = dly.ft[1]; dly.gs.ev[(size_t)dly.gs.nev++] = e; }
+    if (!delay || !dly.free) return;
+    dly.ftPending = true; dlyUpdate();
+}
+void Controller::dlyStore(int i) {
+    DlySnap& sn = dly.snaps[i]; sn.used = true;
+    for (int h = 0; h < 2; h++) { sn.div[h] = dly.div[h]; sn.fb[h] = dly.fb[h]; sn.ft[h] = dly.ft[h]; }
+    sn.link = dly.link; sn.flt = dly.flt; for (int v = 0; v < 4; v++) sn.sends[v] = dly.sends[v]; sn.free = dly.free; sn.o = dly.o;
+    dly.cur = i;
+}
+// snapshot key: tap = recall (next beat), hold 0.6 s = store
+void Controller::dlySnapDown(int i) { if (i < 0 || i >= 20) return; dly.snapHeld = i; dly.snapAt = nowMs + 600; }
+void Controller::dlySnapUp(int i) {
+    if (dly.snapHeld != i) return; dly.snapHeld = -1;
+    if (dly.snaps[i].used) { dly.pendHasSnap = true; dly.pendSnap = i; dlyQueuePend(); }
+}
+void Controller::dlyUpdate() {
+    if (dly.snapHeld >= 0 && nowMs >= dly.snapAt) { dlyStore(dly.snapHeld); dly.flashStore = dly.snapHeld; dly.flashStoreAt = nowMs; dly.snapHeld = -1; }
+    if (dly.ftPending && nowMs - dly.ftLast >= 45) {
+        dly.ftPending = false; dly.ftLast = nowMs;
+        if (delay && dly.free) { dly.sentSec[0] = dly.ft[0]; dly.sentSec[1] = dly.ft[1]; delay->time(dly.ft, dly.glide ? 0.15 : 0); otSend(); }
+    }
+}
+// snapshot gestures: recorded recalls / division and free-time changes on the clock, length = whole bars, loops
+void Controller::dlyGRec() {
+    auto& g = dly.gs;
+    if (!g.rec) { g.rec = true; g.play = false; g.nev = 0; g.startT = (int)std::ceil((double)tick / BAR) * BAR; }
+    else {
+        g.rec = false; g.lenT = std::max(BAR, (int)std::lround((double)(tick - g.startT) / BAR) * BAR);
+        int n = 0; for (int i = 0; i < g.nev; i++) if (g.ev[(size_t)i].t >= 0 && g.ev[(size_t)i].t < g.lenT) g.ev[(size_t)n++] = g.ev[(size_t)i]; g.nev = n;
+        if (g.nev) { g.play = true; g.playStart = (int)std::ceil((double)tick / BAR) * BAR; }
+    }
+}
+void Controller::dlyGCycle() { auto& g = dly.gs; if (g.rec) dlyGRec(); else if (g.play) g.play = false; else dlyGRec(); }
+void Controller::dlyGPlay() { auto& g = dly.gs; if (!g.nev || g.rec) return; g.play = !g.play; if (g.play) g.playStart = (int)std::ceil((double)tick / BAR) * BAR; }
+void Controller::dlyTick(int t) {
+    if (t % PPQN == 0) dlyApplyPending();
+    auto& g = dly.gs;
+    if (g.play && g.lenT && t >= g.playStart) {
+        const int ph = (t - g.playStart) % g.lenT;
+        for (int i = 0; i < g.nev; i++) { const auto& e = g.ev[(size_t)i]; if (e.t != ph) continue;
+            if (e.kind == 0) { dly.pend = true; dly.pendHasSnap = true; dly.pendSnap = e.slot; dly.pendFromGesture = true; dlyApplyPending(); }
+            else if (e.kind == 1) { dly.pend = true; dly.pendHasDiv[0] = dly.pendHasDiv[1] = true; dly.pendDiv[0] = e.div[0]; dly.pendDiv[1] = e.div[1]; dly.pendFromGesture = true; dlyApplyPending(); }
+            else { dly.ft[0] = e.ft[0]; dly.ft[1] = e.ft[1]; dlySetFreeTime(0, e.ft[0], true); } }
+    }
+    // follow tempo changes: re-time (gently) once a bar if the tempo has moved
+    if (t % BAR == 0 && delay && !dly.free) {
+        double sec[2]; dlySecs(sec);
+        if (std::fabs(sec[0] - dly.sentSec[0]) > 0.004 * sec[0] || std::fabs(sec[1] - dly.sentSec[1]) > 0.004 * sec[1]) {
+            dly.sentSec[0] = sec[0]; dly.sentSec[1] = sec[1]; delay->time(sec, 0.25); otSend(); }
+    }
 }
 
 } // namespace bxl

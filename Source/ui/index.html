@@ -32,7 +32,17 @@
   .pp { display:flex; align-items:center; gap:5px; font-size:8.5px; } .pp span:first-child { width:60px; color:var(--faint); letter-spacing:1px; } .pp b { font-family:Menlo,monospace; font-weight:400; font-size:9px; width:46px; color:var(--ink); }
   .keys-help { font-size:9px; color:var(--soft); letter-spacing:.5px; }
   .ckrow { display:none !important; } body.clock .ckrow { display:flex !important; } body.clock .taperow { display:none !important; }
-  #stoch { display:none; } body.stoch #stoch { display:flex; gap:18px; align-items:flex-start; }
+  #stoch { display:none; }
+  .dfixed { display:inline-flex; gap:3px; flex-wrap:wrap; } .dfree { display:inline-flex; gap:6px; align-items:center; }
+  .db { padding:5px 0; width:44px; } .db.pend { box-shadow:0 0 0 1.5px var(--red) inset; }
+  .snap { width:22px; padding:5px 0; } .snap.used { background:linear-gradient(160deg,#ddd,#c9c9c6); } .snap.cur { background:linear-gradient(160deg,#3a3a38,#242422); color:#fff; }
+  .otkb { position:relative; width:196px; height:40px; display:inline-block; vertical-align:middle; }
+  .otkb .wk, .otkb .bk { position:absolute; top:0; border-radius:6px; cursor:pointer; border:1px solid rgba(0,0,0,.08); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; }
+  .otkb .wk { height:40px; width:26px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); } .otkb .bk { height:24px; width:18px; z-index:2; background:linear-gradient(160deg,#cfcfcc,#b6b6b3); }
+  .otkb .on.wk, .otkb .on.bk { background:linear-gradient(160deg,#e8574a,#c9382c); }
+  .otn { padding:4px 0; width:34px; display:inline-flex; flex-direction:column; gap:1px; } .otn .oc { font-size:6.5px; color:var(--faint); } .otn.on .oc { color:#bbb; }
+  .otn.unison { box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 -2px 0 var(--red); }
+  body.clock #dotis { display:none; } body.stoch #stoch { display:flex; gap:18px; align-items:flex-start; }
   .pgrid { display:grid; grid-template-columns:repeat(8, 30px); grid-template-rows:repeat(8, 30px); gap:4px; }
   .pgc { border-radius:6px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; }
   .pgc.latched { box-shadow:0 0 0 2px var(--red) inset; }
@@ -42,7 +52,7 @@
   .pgv .busy { font-family:Menlo,monospace; font-size:9.5px; color:var(--red); width:150px; }
 </style></head>
 <body><div class="wrap">
-  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 4 TEST PAGE — TAPE, STOCHASTIC and CLOCK modes on Ableton's clock.</span>
+  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 5 TEST PAGE — modes on Ableton's clock, delay bus (clock delay + Otis).</span>
   <div class="card">
     <div class="row"><span class="dlab">HOST</span><span class="mono" id="host" style="width:300px">—</span>
  <div class="b" id="mode" title="TAPE → STOCHASTIC → CLOCK">TAPE</div>
@@ -59,18 +69,29 @@
     <div id="pgv" style="padding-top:22px"></div>
   </div>
   <div id="lanes"></div>
-  <div class="card">
-    <div class="row"><span class="dlab">DELAY</span>
-      <div class="b" id="eng">OTIS</div>
-      <span>TIME</span><input type="range" id="dt" min="0.05" max="1.5" step="0.005" value="0.375"><span class="mono" id="dtv">0.375 s</span>
-      <span>FEEDBACK</span><input type="range" id="dfb" min="0" max="1" step="0.01" value="0.4"><span class="mono" id="dfbv">40</span>
-      <span>SPEED</span><span id="osp"></span></div>
+  <div class="card" id="delay">
+    <div class="row"><span class="dlab">DELAY</span><span class="mono" id="dmode"></span><span class="sep"></span>
+      <div class="b" id="dfree" title="Delay time: clocked divisions or free (0.5 ms – 4 s)">CLOCKED</div>
+      <div class="b" id="dglide" title="Time changes: JUMP = crossfade, GLIDE = tape slide">JUMP</div>
+      <div class="b" id="dclr" title="Clear the delay (L + R)">CLR</div><span class="sep"></span>
+      <span class="dlab">FEEDBACK</span>L<input type="range" id="dfb0" min="0" max="1" step="0.01"><b class="mono" id="dfbv0" style="width:22px"></b>
+      R<input type="range" id="dfb1" min="0" max="1" step="0.01"><b class="mono" id="dfbv1" style="width:22px"></b>
+      <div class="b" id="dlink">LINK</div><div class="b" id="dfj0" title="Hold: feedback jumps to 100 (or 0)">0↔100 L</div><div class="b" id="dfj1">0↔100 R</div><span class="sep"></span>
+      <span class="dlab">FILTER</span>LP<input type="range" id="dflt" min="-1" max="1" step="0.01" title="DJ filter, double-click = off">HP<span class="sep"></span>
+      <span class="dlab">SENDS</span>1<input type="range" data-send="0" min="0" max="1" step="0.01" style="width:54px">2<input type="range" data-send="1" min="0" max="1" step="0.01" style="width:54px">3<input type="range" data-send="2" min="0" max="1" step="0.01" style="width:54px">4<input type="range" data-send="3" min="0" max="1" step="0.01" style="width:54px"></div>
+    <div class="row" id="ddivs"></div>
+    <div class="row otrow2" id="dotis"></div>
+    <div class="row"><span class="dlab">SNAPSHOTS</span><span id="dsnaps"></span><span class="sep"></span>
+      <div class="b" id="dgrec" title="Record snapshot recalls / division changes on the clock (whole bars), then loop">G·REC</div><div class="b" id="dgplay">G·PLAY</div>
+      <span class="pgaxis">tap = recall on the next beat · hold 0.6 s = store</span></div>
   </div>
 </div>
 <script>
 const be = window.__JUCE__ && window.__JUCE__.backend;
 const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
-const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20, MODE: 21, PG: 22, ARM: 23, PRESSURE: 24, CK_KEY: 25, CK_NOTE: 26 };
+const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_FB: 18, MODE: 21, PG: 22, ARM: 23, PRESSURE: 24, CK_KEY: 25, CK_NOTE: 26,
+  DLY_DIV: 27, DLY_LINK: 28, DLY_FBJ: 29, DLY_FLT: 30, DLY_CLR: 31, DLY_GLIDE: 32, DLY_FREE: 33, DLY_FT: 34, SNAP_DOWN: 35, SNAP_UP: 36, DLY_GREC: 37, DLY_GPLAY: 38,
+  OT_SPEED: 39, OT_SEMI: 40, OT_NOTE: 41, OT_FLIP: 42, OT_MUL: 43, OT_LOCK: 44, OT_SLEW: 45, OT_LEARN: 46 };
 const COMMANDS = [['F', 'FWD 1X'], ['R', 'REV 1X'], ['+', 'RATE UP'], ['-', 'RATE DN'], ['!', 'RND RATE'], ['$', 'RND L=R'], ['1', 'TO START'], ['P', 'RND POS'], ['L', 'RND LOOP'], ['M', 'MICRO'], ['S', 'STUTTER'], ['E', 'STUT ENV']];
 const CK = [['1', 'RESYNC'], ['J', 'JUMP'], ['B', 'BEAT RPT (hold)'], ['S', 'STUTTER (hold)'], ['E', 'STUT ENV (hold, with S or B)'], ['H', 'HALF/DBL'], ['I', 'PITCH L/R (J+I held = combo)'],
   ['T', 'ROTATE'], ['V', 'REV NOTE'], ['O', 'LOOP ROLL (hold)'], ['X', 'SHUFFLE'], ['Z', 'FREEZE (hold)'], ['G', 'GLIDE']];
@@ -96,7 +117,6 @@ for (let v = 0; v < 4; v++) {
       <div class="b" data-k="grec">G·REC</div><div class="b" data-k="gplay">G·PLAY</div><div class="b" data-k="env" title="Envelope follower opens the tape output">ENV</div><span class="sep"></span>
       <div class="b" data-k="dv-">◂</div><span class="mono" data-k="div" style="width:56px;text-align:center">DIV 1/16</span><div class="b" data-k="dv+">▸</div><span class="sep"></span>
       <span class="dlab">LOOP</span>${[1, 2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
-      <span class="dlab">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
       <div class="bar"><i></i></div><span class="mono" data-k="diag" style="white-space:nowrap"></span></div>
     <div class="row taperow" style="padding-left:62px">${COMMANDS.map(([k, d], i) => `<div class="b" data-cmd="${i}" title="${d}">${k === '-' ? '−' : k}</div>`).join('')}<span class="sep"></span>
       <span class="dlab">RATE</span>${RL.map((r, i) => `<div class="b" data-rate="${i}">${r}<span class="m"><i></i><i></i></span></div>`).join('')}</div>
@@ -115,7 +135,6 @@ for (let v = 0; v < 4; v++) {
   q('[data-k="dv-"]').onpointerdown = () => send(C.DIV, v, -1);
   q('[data-k="dv+"]').onpointerdown = () => send(C.DIV, v, 1);
   L.querySelectorAll('[data-len]').forEach(b => b.onpointerdown = () => send(C.SETLOOP, v, 0, +b.dataset.len));
-  q('[data-k=send]').oninput = e => send(C.SEND, v, +e.target.value);
   L.querySelectorAll('[data-cmd]').forEach(b => { const k = COMMANDS[+b.dataset.cmd][0];
     if (k === 'S' || k === 'E') hold(b, () => send(C.ACTION, v, k.charCodeAt(0), 0), () => send(C.ACTION, v, k.charCodeAt(0), 1));
     else b.onpointerdown = () => send(C.ACTION, v, k.charCodeAt(0), 0); });
@@ -157,19 +176,82 @@ document.addEventListener('keydown', e => {
 document.addEventListener('keyup', e => { const k = e.key.toUpperCase();
   if (mode === 2) { if (CK_HOLD.includes(k)) send(C.CK_KEY, SEL, k.charCodeAt(0), 0); return; }
   if (k === 'S' || k === 'E') send(C.ACTION, SEL, k.charCodeAt(0), 1); });
-let quant = false, mon = true, otis = true, sp = 0;
+let quant = false, mon = true;
 document.getElementById('quant').onpointerdown = () => { quant = !quant; send(C.QUANT, 0, quant ? 1 : 0); };
 const monB = document.getElementById('mon'), monL = document.getElementById('monl');
 const sendMon = () => send(C.MON, 0, mon ? 1 : 0, +monL.value);
 monB.onpointerdown = () => { mon = !mon; sendMon(); }; monL.oninput = sendMon;
-document.getElementById('eng').onpointerdown = () => { otis = !otis; send(C.DLY_ENGINE, 0, otis ? 1 : 0); dui(); };
-const dt = document.getElementById('dt'), dfb = document.getElementById('dfb');
-dt.oninput = () => { send(C.DLY_TIME, 0, +dt.value, +dt.value * 1.333); document.getElementById('dtv').textContent = (+dt.value).toFixed(3) + ' s'; };
-dfb.oninput = () => { send(C.DLY_FB, 0, +dfb.value, +dfb.value); document.getElementById('dfbv').textContent = Math.round(dfb.value * 100); };
-const osp = document.getElementById('osp');
-[-12, -5, 0, 7, 12].forEach(s => { const b = el(`<div class="b" style="display:inline-block;margin-right:4px">${s > 0 ? '+' + s : s}</div>`); b.dataset.s = s; b.onpointerdown = () => { sp = s; send(C.DLY_OTIS_RATE, 0, Math.pow(2, s / 12)); dui(); }; osp.appendChild(b); });
-function dui() { const e = document.getElementById('eng'); e.textContent = otis ? 'OTIS (TAPE/STOCH)' : 'CLOCK DELAY'; e.classList.toggle('on', otis); osp.querySelectorAll('.b').forEach(b => b.classList.toggle('on', +b.dataset.s === sp)); }
-dui();
+// ── DELAY panel ──
+const DDIVS = ['1/16', '1/8T', '1/8', '4/7', '3/5', '1/4T', '1/8.', '4/5', '1/4', '5/16', '1/2T', '1/4.', '7/16', '1/2', '1/2.', '1 BAR'];
+const NOTE_NAMES12 = ['R', 'm2', 'M2', 'm3', 'M3', '4', 'TT', '5', 'm6', 'M6', 'm7', 'M7'];
+const $ = id => document.getElementById(id);
+const fSec = v => 0.0005 * Math.pow(8000, v), fPos = sec => Math.log(sec / 0.0005) / Math.log(8000);
+const fFmt = sec => sec < 0.1 ? (sec * 1000).toFixed(sec < 0.01 ? 2 : 1) + ' ms' : sec.toFixed(3) + ' s';
+let D = null;
+const ddivs = $('ddivs');
+function buildDivs() {
+  ddivs.innerHTML = [0, 1].map(h => `<div class="row" style="width:100%;margin:2px 0"><span class="lab" style="width:20px">${'LR'[h]}</span>
+    <span class="dfixed" data-h="${h}">${DDIVS.map((n, i) => `<div class="b db" data-h="${h}" data-d="${i}">${n}</div>`).join('')}</span>
+    <span class="dfree" data-h="${h}" style="display:none"><input type="range" data-ft="${h}" min="0" max="1" step="0.001" style="width:520px"><b class="mono" data-ftv="${h}"></b></span></div>`).join('');
+  ddivs.querySelectorAll('[data-d]').forEach(b => b.onpointerdown = () => send(C.DLY_DIV, +b.dataset.h, +b.dataset.d));
+  ddivs.querySelectorAll('[data-ft]').forEach(sl => sl.oninput = () => send(C.DLY_FT, +sl.dataset.ft, fSec(+sl.value)));
+}
+buildDivs();
+$('dfree').onpointerdown = () => send(C.DLY_FREE, 0, D && D.free ? 0 : 1);
+$('dglide').onpointerdown = () => send(C.DLY_GLIDE, 0, D && D.glide ? 0 : 1);
+$('dclr').onpointerdown = () => send(C.DLY_CLR, 0, 1, 1);
+[0, 1].forEach(h => { $('dfb' + h).oninput = e => send(C.DLY_FB, h, +e.target.value);
+  hold($('dfj' + h), () => send(C.DLY_FBJ, h, 1), () => send(C.DLY_FBJ, h, 0)); });
+$('dlink').onpointerdown = () => send(C.DLY_LINK, 0);
+$('dflt').oninput = e => send(C.DLY_FLT, 0, +e.target.value); $('dflt').ondblclick = () => send(C.DLY_FLT, 0, 0);
+document.querySelectorAll('[data-send]').forEach(sl => sl.oninput = () => send(C.SEND, +sl.dataset.send, +sl.value));
+$('dsnaps').innerHTML = [...Array(20).keys()].map(i => `<div class="b snap" data-s="${i}" style="display:inline-block;margin-right:3px">${i + 1}</div>`).join('');
+$('dsnaps').querySelectorAll('[data-s]').forEach(b => hold(b, () => send(C.SNAP_DOWN, 0, +b.dataset.s), () => send(C.SNAP_UP, 0, +b.dataset.s)));
+$('dgrec').onpointerdown = () => send(C.DLY_GREC, 0); $('dgplay').onpointerdown = () => send(C.DLY_GPLAY, 0);
+// Otis row (TAPE / STOCH): scale keyboard, slew, TAPE/LOCK, speed buttons (lit notes, −2…+2 oct), FLIP, MIDI, ÷2 ×2
+const dotis = $('dotis');
+dotis.innerHTML = `<span class="dlab">SCALE</span><span class="otkb" id="otkb"></span><span class="sep"></span>
+  <span class="dlab">SLEW</span><input type="range" id="oslew" min="0" max="1" step="0.01"><b class="mono" id="oslewv" style="width:30px"></b>
+  <div class="b" id="olock" title="TAPE: delay time follows the speed (Otis). LOCK: time stays on the clock, only the pitch moves">TAPE</div>
+  <div class="row" style="width:100%;margin:4px 0 0"><span class="dlab">SPEED</span><span id="otnotes"></span>
+  <input type="range" id="ospd" min="-24" max="24" step="0.01" style="display:none;width:300px"><b class="mono" id="ospv" style="width:90px"></b>
+  <div class="b" id="oflip">FLIP</div><div class="b" id="olearn" title="Assign a MIDI fader: press, then move the fader. It steps through the lit degrees (−2 … +2 oct)">MIDI</div>
+  <div class="b" id="odiv">÷2</div><div class="b" id="omul">×2</div></div>`;
+const WX = [0, 2, 4, 5, 7, 9, 11], BX = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
+NOTE_NAMES12.forEach((nm, i) => { const e = document.createElement('div'), w = WX.indexOf(i);
+  e.className = (w >= 0 ? 'wk' : 'bk'); e.id = 'otk' + i; e.title = nm; e.style.left = (w >= 0 ? w * 28 : BX[i] * 28 + 18) + 'px';
+  e.onpointerdown = () => send(C.OT_NOTE, 0, i); $('otkb').appendChild(e); });
+$('otnotes').innerHTML = [...Array(49).keys()].map(k => { const n = k - 24, d = ((n % 12) + 12) % 12, oc = (n - d) / 12;
+  return `<div class="b otn${n === 0 ? ' unison' : ''}" data-n="${n}" style="margin-right:2px"><span>${NOTE_NAMES12[d]}</span><span class="oc">${oc > 0 ? '+' + oc : oc}</span></div>`; }).join('');
+$('otnotes').querySelectorAll('[data-n]').forEach(b => b.onpointerdown = () => send(C.OT_SEMI, 0, +b.dataset.n));
+$('ospd').oninput = e => send(C.OT_SPEED, 0, +e.target.value); $('ospd').ondblclick = () => send(C.OT_SPEED, 0, 0);
+$('oslew').oninput = e => send(C.OT_SLEW, 0, +e.target.value);
+$('olock').onpointerdown = () => send(C.OT_LOCK, 0, D && D.o.lock ? 0 : 1);
+$('oflip').onpointerdown = () => send(C.OT_FLIP, 0); $('olearn').onpointerdown = () => send(C.OT_LEARN, 0);
+$('odiv').onpointerdown = () => send(C.OT_MUL, 0, 0.5); $('omul').onpointerdown = () => send(C.OT_MUL, 0, 2);
+function dlyUI(d) {
+  D = d; const act = document.activeElement;
+  $('dmode').textContent = mode === 2 ? 'CLOCK DELAY' : 'OTIS (TAPE / STOCH)';
+  $('dfree').textContent = d.free ? 'FREE' : 'CLOCKED'; $('dfree').classList.toggle('on', d.free);
+  $('dglide').textContent = d.glide ? 'GLIDE' : 'JUMP'; $('dglide').classList.toggle('on', d.glide);
+  [0, 1].forEach(h => { if (act !== $('dfb' + h)) $('dfb' + h).value = d.fb[h]; $('dfbv' + h).textContent = Math.round(d.fb[h] * 100); $('dfj' + h).classList.toggle('on', d.fbHeld[h]);
+    ddivs.querySelector(`.dfixed[data-h="${h}"]`).style.display = d.free ? 'none' : 'inline-flex'; ddivs.querySelector(`.dfree[data-h="${h}"]`).style.display = d.free ? 'inline-flex' : 'none';
+    const ft = ddivs.querySelector(`[data-ft="${h}"]`); if (act !== ft) ft.value = fPos(d.ft[h]); ddivs.querySelector(`[data-ftv="${h}"]`).textContent = fFmt(d.ft[h]); });
+  ddivs.querySelectorAll('[data-d]').forEach(b => { const on = d.div[+b.dataset.h] === +b.dataset.d; b.classList.toggle('on', on); b.classList.toggle('pend', d.pend[+b.dataset.h] === +b.dataset.d); });
+  $('dlink').classList.toggle('on', d.link); if (act !== $('dflt')) $('dflt').value = d.flt;
+  document.querySelectorAll('[data-send]').forEach(sl => { if (act !== sl) sl.value = d.sends[+sl.dataset.send]; });
+  $('dsnaps').querySelectorAll('[data-s]').forEach(b => { const i = +b.dataset.s; b.classList.toggle('used', d.snaps[i]); b.classList.toggle('cur', d.cur === i); b.classList.toggle('flash', d.snapHeld === i); });
+  $('dgrec').classList.toggle('on', d.grec); $('dgrec').classList.toggle('rec', d.grec); $('dgplay').classList.toggle('on', d.gplay);
+  const o = d.o, free = !o.notes.some(x => x);
+  NOTE_NAMES12.forEach((x, i) => $('otk' + i).classList.toggle('on', o.notes[i]));
+  $('otnotes').querySelectorAll('[data-n]').forEach(b => { const n = +b.dataset.n, dd = ((n % 12) + 12) % 12; b.style.display = o.notes[dd] ? '' : 'none'; b.classList.toggle('on', !free && Math.round(o.sp) === n); });
+  $('ospd').style.display = free ? '' : 'none'; if (act !== $('ospd')) $('ospd').value = o.raw;
+  const st = Math.round(o.sp * 100) / 100, rate = Math.pow(2, o.sp / 12);
+  $('ospv').textContent = `${st > 0 ? '+' : ''}${Number.isInteger(st) ? st : st.toFixed(2)} ${rate.toFixed(2)}×${o.mul === 1 ? '' : o.mul > 1 ? ' ×' + o.mul : ' ÷' + (1 / o.mul)}`;
+  $('oflip').classList.toggle('on', o.flip); $('olock').textContent = o.lock ? 'LOCK' : 'TAPE'; $('olock').classList.toggle('on', o.lock);
+  if (act !== $('oslew')) $('oslew').value = o.slew; $('oslewv').textContent = o.slew.toFixed(2);
+  $('olearn').textContent = o.learn ? 'MOVE…' : o.map >= 0 ? 'CC' + o.map : 'MIDI'; $('olearn').classList.toggle('rec', o.learn); $('olearn').classList.toggle('on', o.learn || o.map >= 0);
+}
 const M = {}, dB = a => a > 1e-5 ? (20 * Math.log10(a)).toFixed(0) : '−∞';
 if (be) be.addEventListener('status', s => {
   const beat = ((s.ppq % 4) + 4) % 4, bar = Math.floor(s.ppq / 4) + 1;
@@ -194,6 +276,7 @@ if (be) be.addEventListener('status', s => {
       r.querySelectorAll('[data-pr]').forEach(b => b.classList.toggle('on', +b.dataset.pr <= x.pressure));
       r.querySelector('[data-k=busy]').textContent = x.seq ? '● ' + (x.seqStep || 'WAITING FOR GRID') : ''; });
   }
+  if (s.dly) dlyUI(s.dly);
   s.voices.forEach((x, v) => {
     const L = document.getElementById('lane' + v), q = sel => L.querySelector(sel);
     q('[data-k=play]').classList.toggle('on', x.p);

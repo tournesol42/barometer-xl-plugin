@@ -5,7 +5,31 @@
 
 BarometerProcessor::BarometerProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
-                                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+                                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+    juce::PropertiesFile::Options o; o.applicationName = "Barometer XL"; o.filenameSuffix = ".settings"; o.folderName = "Days93"; o.osxLibrarySubFolder = "Application Support";
+    settings = std::make_unique<juce::PropertiesFile>(o);
+    startTimer(2000); timerCallback();
+}
+BarometerProcessor::~BarometerProcessor() { stopTimer(); for (auto& m : midiIns) m->stop(); }
+void BarometerProcessor::timerCallback() {
+    // MIDI fader mapping: restore once the engine exists, save when it changes (encoded as ch*128+cc, −1 = none)
+    if (ctl) {
+        const UiState u = peekUi(); const int now = u.dly.o.hasMap ? u.dly.o.mapCh * 128 + u.dly.o.mapCc : -1;
+        if (savedMap == -2) { const int m = settings->getIntValue("otisMidi", -1); savedMap = m; if (m >= 0 && now < 0) push({ 0, C_OT_MAP, (double)m }); }
+        else if (now != savedMap) { savedMap = now; settings->setValue("otisMidi", now); settings->saveIfNeeded(); }
+    }
+    for (const auto& d : juce::MidiInput::getAvailableDevices()) {
+        if (midiOpen.contains(d.identifier)) continue;
+        if (auto in = juce::MidiInput::openDevice(d.identifier, this)) { in->start(); midiIns.push_back(std::move(in)); midiOpen.add(d.identifier); }
+    }
+}
+void BarometerProcessor::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m) {
+    if (!m.isController()) return;
+    int s1, n1, s2, n2; ccFifo.prepareToWrite(1, s1, n1, s2, n2);
+    const std::array<int, 3> c{ 0xB0 | (m.getChannel() - 1), m.getControllerNumber(), m.getControllerValue() };
+    if (n1 > 0) ccs[(size_t)s1] = c; else if (n2 > 0) ccs[(size_t)s2] = c;
+    ccFifo.finishedWrite(n1 + n2);
+}
 
 bool BarometerProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
     const auto out = l.getMainOutputChannelSet(), in = l.getMainInputChannelSet();
@@ -20,12 +44,9 @@ void BarometerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         bxl::TapeVoice* raw[NVX];
         for (int v = 0; v < NVX; v++) { voices[v] = std::make_unique<bxl::TapeVoice>(sr, 0x9E3779B97F4A7C15ull + (uint64_t)v * 7919); raw[v] = voices[v].get(); }
         ctl = std::make_unique<bxl::Controller>(sr);
-        ctl->attach(raw);
-        for (int v = 0; v < NVX; v++) voices[v]->onThrHit = [this, v](double pre) { ctl->onThrHit(v, pre); };
         delay = std::make_unique<bxl::DelayEngine>(sr);
-        delay->engine(true);
-        const double len[2] = { 0.375, 0.5 }, rate[2] = { 1, 1 };
-        delay->otis(len, rate, 0.1);
+        ctl->attach(raw, delay.get());
+        for (int v = 0; v < NVX; v++) voices[v]->onThrHit = [this, v](double pre) { ctl->onThrHit(v, pre); };
         lastTick = INT32_MIN;
     }
     maxBlock = samplesPerBlock;
@@ -55,23 +76,41 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_PARAM: C.setParam(v, (int)c.a, c.b); break;
         case C_SETLOOP: C.setLoop(v, c.a, c.b); break;
         case C_QUANT: C.setQuant(c.a != 0); break;
-        case C_SEND: sends[v] = c.a; break;
+        case C_SEND: C.dlySetSend(v, c.a); break;
         case C_MON: monOn = c.a != 0; monLvl = c.b; break;
-        case C_DLY_TIME: { const double s[2] = { c.a, c.b }; delay->time(s, 0); const double l[2] = { c.a, c.b }; delay->otis(l, nullptr, -1); break; }
-        case C_DLY_FB: delay->fb(c.a, c.b); break;
-        case C_DLY_ENGINE: delay->engine(c.a != 0); break;
-        case C_DLY_OTIS_RATE: { const double r[2] = { c.a, c.a }; delay->otis(nullptr, r, -1); break; }
-        case C_MODE: { const auto m = (bxl::Mode)juce::jlimit(0, 2, (int)c.a); C.setMode(m); delay->engine(m != bxl::MODE_CLOCK); break; }
+        case C_DLY_FB: C.dlySetFb(juce::jlimit(0, 1, c.voice), c.a); break;
+        case C_MODE: C.setMode((bxl::Mode)juce::jlimit(0, 2, (int)c.a)); break;
         case C_PG: C.pgKey((int)c.a, c.b != 0); break;
         case C_ARM: C.toggleArm(v); break;
         case C_PRESSURE: C.setPressure(v, (int)c.a); break;
         case C_CK_KEY: C.clockKey(v, (char)(int)c.a, c.b != 0); break;
         case C_CK_NOTE: C.ckNote(v, (int)c.a); break;
+        case C_DLY_DIV: C.dlySetDiv(juce::jlimit(0, 1, c.voice), (int)c.a); break;
+        case C_DLY_LINK: C.dlyToggleLink(); break;
+        case C_DLY_FBJ: C.dlyFbJump(juce::jlimit(0, 1, c.voice), c.a != 0); break;
+        case C_DLY_FLT: C.dlySetFilter(c.a); break;
+        case C_DLY_CLR: C.dlyClear(c.a != 0, c.b != 0); break;
+        case C_DLY_GLIDE: C.dlySetGlide(c.a != 0); break;
+        case C_DLY_FREE: C.dlySetFree(c.a != 0); break;
+        case C_DLY_FT: C.dlySetFreeTime(juce::jlimit(0, 1, c.voice), c.a); break;
+        case C_SNAP_DOWN: C.dlySnapDown((int)c.a); break;
+        case C_SNAP_UP: C.dlySnapUp((int)c.a); break;
+        case C_DLY_GREC: C.dlyGCycle(); break;
+        case C_DLY_GPLAY: C.dlyGPlay(); break;
+        case C_OT_SPEED: C.otSetSpeed(c.a); break;
+        case C_OT_SEMI: C.otSetSemi(c.a); break;
+        case C_OT_NOTE: C.otToggleNote((int)c.a); break;
+        case C_OT_FLIP: C.otFlip(); break;
+        case C_OT_MUL: C.otMul(c.a); break;
+        case C_OT_LOCK: C.otSetLock(c.a != 0); break;
+        case C_OT_SLEW: C.otSetSlew(c.a); break;
+        case C_OT_LEARN: C.otLearn(0); break;
+        case C_OT_MAP: { const int m = (int)c.a; C.dly.o.hasMap = m >= 0; C.dly.o.mapCh = m / 128; C.dly.o.mapCc = m % 128; break; }
         default: break;
     }
 }
 
-void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals nd;
     const int n = buffer.getNumSamples();
     if (n > vbuf.getNumSamples()) { inBuf.setSize(2, n, false, false, true); vbuf.setSize(2, n, false, false, true); sendBuf.setSize(2, n, false, false, true); dlyOut.setSize(2, n, false, false, true); }
@@ -81,6 +120,12 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
       for (int i = 0; i < n1; i++) apply(cmds[(size_t)(s1 + i)]);
       for (int i = 0; i < n2; i++) apply(cmds[(size_t)(s2 + i)]);
       fifo.finishedRead(n1 + n2); }
+    // MIDI CC: from the host (MIDI routed to the plugin) and from any MIDI input on the computer
+    for (const auto m : midi) { const auto mm = m.getMessage(); if (mm.isController()) C.midiCC(0xB0 | (mm.getChannel() - 1), mm.getControllerNumber(), mm.getControllerValue()); }
+    { int s1, n1, s2, n2; ccFifo.prepareToRead(ccFifo.getNumReady(), s1, n1, s2, n2);
+      for (int i = 0; i < n1; i++) { const auto& c = ccs[(size_t)(s1 + i)]; C.midiCC(c[0], c[1], c[2]); }
+      for (int i = 0; i < n2; i++) { const auto& c = ccs[(size_t)(s2 + i)]; C.midiCC(c[0], c[1], c[2]); }
+      ccFifo.finishedRead(n1 + n2); }
 
     // host transport → controller clock (24 PPQN ticks, at their exact sample)
     bool playing = false; double bpm = 0, ppq = 0; bool hasPpq = false;
@@ -110,10 +155,12 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         C.tickPos = tickF + pos * ticksPerSample;   // exact song position (ticks) at this chunk: CLOCK mode's timeline
         for (int v = 0; v < NVX; v++) {
             voices[v]->process(inBuf.getReadPointer(0, pos), inBuf.getReadPointer(1, pos), vbuf.getWritePointer(0, pos), vbuf.getWritePointer(1, pos), chunk);
+            const float st = (float)C.dly.sends[v], g0 = sendG[v], g1 = g0 + (st - g0) * std::min(1.f, chunk / (0.03f * (float)sr));   // ≈30 ms smoothing
             for (int c = 0; c < 2; c++) {
                 buffer.addFrom(c, pos, vbuf, c, pos, chunk);
-                if (sends[v] > 0) sendBuf.addFrom(c, pos, vbuf, c, pos, chunk, (float)sends[v]);
+                if (g0 > 1e-5f || g1 > 1e-5f) sendBuf.addFromWithRamp(c, pos, vbuf.getReadPointer(c, pos), chunk, g0, g1);
             }
+            sendG[v] = g1;
             voiceOut[v] = std::max(voiceOut[v], (double)vbuf.getMagnitude(0, pos, chunk));
         }
         pos += chunk;
@@ -151,11 +198,12 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
     }
-    ui.mode = C.mode;
+    ui.mode = C.mode; ui.dly = C.dly;
     for (int c = 0; c < 64; c++) { ui.pgLvl[c] = (float)C.cellLevel(c); ui.pgFlash[c] = (float)C.cellFlash(c); ui.pgLatched[c] = C.pg[c].latched; }
     ui.quant = C.quant; ui.hostPlaying = C.hostPlaying; ui.monOn = monOn; ui.bpm = bpm; ui.ppq = ppq; ui.tick = C.tick;
     ui.inPk = std::max(ui.inPk, inPk); ui.outPk = std::max(ui.outPk, outPk); inPk = outPk = 0;
 }
+UiState BarometerProcessor::peekUi() { const juce::SpinLock::ScopedLockType lk(uiLock); return ui; }
 UiState BarometerProcessor::readUi() {
     const juce::SpinLock::ScopedLockType lk(uiLock);
     UiState s = ui;
@@ -177,13 +225,13 @@ juce::String BarometerProcessor::cellsJson() {
 // State: versioned from the start, so sets saved with this build still open after updates
 void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
     juce::ValueTree s("BarometerXL"); s.setProperty("version", kStateVersion, nullptr);
-    for (int v = 0; v < NVX; v++) { juce::ValueTree t("voice"); t.setProperty("send", sends[v], nullptr); s.appendChild(t, nullptr); }
+    // (full state save comes in session 8)
     juce::MemoryOutputStream os(dest, false); s.writeToStream(os);
 }
 void BarometerProcessor::setStateInformation(const void* data, int size) {
     auto s = juce::ValueTree::readFromData(data, (size_t)size);
     if (!s.isValid()) return;
-    for (int v = 0; v < NVX && v < s.getNumChildren(); v++) push({ v, C_SEND, (double)s.getChild(v).getProperty("send", 0.0) });
+    juce::ignoreUnused(s);
 }
 
 #ifndef BXL_NO_EDITOR
