@@ -22,6 +22,16 @@ static void otisGet(const var& v, bxl::OtisState& o) {
     o.lock = v.getProperty("lock", o.lock); o.slew = v.getProperty("slew", o.slew); getArrB(v["notes"], o.notes, 12);
 }
 
+static var trigGet(const bxl::TrigSeq& t) {
+    juce::DynamicObject::Ptr o = new juce::DynamicObject();
+    o->setProperty("on", t.on); o->setProperty("dir", t.dir); o->setProperty("ch", t.ch); o->setProperty("pos", t.pos);
+    return var(o.get());
+}
+static void trigPut(const var& x, bxl::TrigSeq& t) {
+    t.held = 0;
+    if (!x.isObject()) return;                                   // sets saved before v3: sequencers off
+    t.on = x["on"]; t.dir = juce::jlimit(0, 2, (int)x["dir"]); t.ch = juce::jlimit(0, 15, (int)x["ch"]); t.pos = juce::jlimit(-1, 19, (int)x.getProperty("pos", -1));
+}
 var capture(const bxl::Controller& c, bool monOn, double monLvl) {
     auto root = obj();
     root->setProperty("version", kVersion);
@@ -34,7 +44,7 @@ var capture(const bxl::Controller& c, bool monOn, double monLvl) {
         x->setProperty("loop", juce::Array<var>{ vo.loopS, vo.loopE }); x->setProperty("home", arr(vo.home, 2));
         x->setProperty("loopBars", vo.loopBars); x->setProperty("homeBars", vo.homeBars);
         x->setProperty("hr", arr(vo.hr, 2)); x->setProperty("bpos", vo.bpos); x->setProperty("div", vo.div); x->setProperty("envOn", vo.envOn);
-        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure);
+        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig));
         auto ck = obj(); ck->setProperty("nv", vo.ck.nv); ck->setProperty("dot", vo.ck.dot); ck->setProperty("tri", vo.ck.tri);
         ck->setProperty("qi", vo.ck.qi); ck->setProperty("glide", vo.ck.glide); x->setProperty("ck", var(ck.get()));
         auto g = obj(); const auto& gs = vo.gs;
@@ -65,6 +75,7 @@ var capture(const bxl::Controller& c, bool monOn, double monLvl) {
         o->setProperty("t", e.t); o->setProperty("kind", e.kind); o->setProperty("slot", e.slot); o->setProperty("div", arrI(e.div, 2)); o->setProperty("ft", arr(e.ft, 2)); gev.add(var(o.get())); }
     G->setProperty("ev", gev); D->setProperty("gest", var(G.get()));
     root->setProperty("delay", var(D.get()));
+    root->setProperty("dtrig", trigGet(c.dtrig));
     return var(root.get());
 }
 
@@ -82,6 +93,7 @@ void apply(bxl::Controller& c, const var& st, bool& monOn, double& monLvl) {
             double lp[2] = { vo.loopS, vo.loopE }; getArr(x["loop"], lp, 2); vo.loopS = lp[0]; vo.loopE = lp[1];
             getArr(x["home"], vo.home, 2); vo.loopBars = x.getProperty("loopBars", 0); vo.homeBars = x.getProperty("homeBars", 0);
             getArr(x["hr"], vo.hr, 2); vo.bpos = x.getProperty("bpos", 3); vo.div = juce::jlimit(0, 5, (int)x.getProperty("div", 1));
+            trigPut(x["trig"], vo.trig);
             vo.envOn = x.getProperty("envOn", false); vo.armed = x.getProperty("armed", true); vo.pressure = juce::jlimit(0, 4, (int)x.getProperty("pressure", 2));
             const var& ck = x["ck"];
             if (ck.isObject()) { vo.ck.nv = juce::jlimit(0, 5, (int)ck["nv"]); vo.ck.dot = ck["dot"]; vo.ck.tri = ck["tri"]; vo.ck.qi = juce::jlimit(0, 6, (int)ck["qi"]); vo.ck.glide = juce::jlimit(0, 2, (int)ck["glide"]); }
@@ -95,6 +107,7 @@ void apply(bxl::Controller& c, const var& st, bool& monOn, double& monLvl) {
             }
             vo.tapeEmpty = true; vo.playing = false; vo.rec = false;
         }
+    trigPut(st["dtrig"], c.dtrig);
     const var& D = st["delay"];
     if (D.isObject()) {
         auto& d = c.dly;

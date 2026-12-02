@@ -132,7 +132,7 @@ function onStatus(s) {
   const o = d.o; D.o.sp = [o.sp, o.sp]; D.o.raw = [o.raw, o.raw]; D.o.flip = [o.flip, o.flip]; D.o.mul = [o.mul, o.mul]; D.o.lock = o.lock; D.o.slew = o.slew;
   D.o.notes = o.notes; D.o.learn = o.learn ? 0 : -1; D.o.map = o.map >= 0 ? [{ cc: o.map }] : [];
 }
-if (BE) BE.addEventListener('status', onStatus);
+if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); });   // trigStatus: the sequencer controls (below)
 
 // playground: levels and flashes come from the plugin
 drawPlayground = () => {
@@ -155,3 +155,66 @@ draw = now => {
   cs.textContent = (S.clockRunning ? '▶ ' : '■ ') + (S.bpm ? S.bpm.toFixed(1) + ' BPM' : '…') + (S.clockRunning ? `  ${bar}.${beat}` : '');
   cs.classList.toggle('live', S.clockRunning); cs.title = "Ableton's transport, read by the plugin";
 };
+
+// ── MIDI command sequencers: SEQ / direction / channel on each lane and on the delay snapshots; MIDI IN in the header ──
+const DIRS = ['→', '←', '?'], DIR_TIPS = ['forward', 'backward', 'random'];
+const TRIG = { v: V.map(() => [false, 0, 0, -1]), d: [false, 0, 0, -1] };
+(function () {
+  const st = document.createElement('style');
+  st.textContent = '.divbtn.on { background: #2a2a28; border-color: #2a2a28; color: #f2f2f0; } .divbtn.seqb { margin-left: -5px; padding: 3px 7px; user-select: none; }' +
+    ' .st .info { gap: 10px; min-width: 0; } .st .info > span { white-space: nowrap; } .st .info > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }' +
+    ' .st .info .gest-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; }' +
+    ' .divbtn.seqd { min-width: 10px; text-align: center; } #trig-in { max-width: 140px; }';
+  document.head.appendChild(st);
+})();
+function seqButtons(v, mk) {                                // v 0–3 lanes, 4 = delay
+  const id = s => (v === 4 ? 'd' : '') + s + (v === 4 ? '' : v);
+  const on = mk('SEQ', id('seq'), 'Command sequencer: each MIDI note on the chosen channel fires the next ' + (v === 4 ? 'stored snapshot' : 'command'));
+  const dir = mk('→', id('sdir'), 'Direction: forward → backward ← random ?');
+  const ch = mk('CH 1', id('sch'), 'MIDI channel (click +1, Shift+click −1)');
+  dir.classList.add('seqd');
+  on.addEventListener('pointerdown', e => { e.stopPropagation(); const t = v === 4 ? TRIG.d : TRIG.v[v]; tx('C_TRIG', v, 0, t[0] ? 0 : 1); });
+  dir.addEventListener('pointerdown', e => { e.stopPropagation(); const t = v === 4 ? TRIG.d : TRIG.v[v]; tx('C_TRIG', v, 1, (t[1] + 1) % 3); });
+  ch.addEventListener('pointerdown', e => { e.stopPropagation(); const t = v === 4 ? TRIG.d : TRIG.v[v]; tx('C_TRIG', v, 2, (t[2] + (e.shiftKey ? 15 : 1)) % 16); });
+  return [on, dir, ch];
+}
+function ensureSeqUI() {
+  V.forEach(vo => {
+    const div = document.getElementById('div' + vo.v); if (!div || document.getElementById('seq' + vo.v)) return;
+    let after = div;
+    seqButtons(vo.v, (txt, id, tip) => { const b = document.createElement('span'); b.className = 'divbtn seqb'; b.id = id; b.title = tip; b.textContent = txt; after.after(b); after = b; return b; });
+  });
+  const grec = document.getElementById('dgrec');
+  if (grec && !document.getElementById('dseq'))
+    seqButtons(4, (txt, id, tip) => { const b = document.createElement('div'); b.className = 'dbtn'; b.id = id; b.title = tip; b.textContent = txt; grec.before(b); return b; });
+  const tiles = document.querySelector('#topline .tiles');
+  if (tiles && !document.getElementById('trig-in')) {
+    const t = document.createElement('div'); t.className = 'tile';
+    t.innerHTML = '<div class="cap">MIDI IN</div><div class="row"><select class="inp" id="trig-in" title="MIDI input for the command sequencers (notes)"><option value="">All inputs</option></select></div>';
+    tiles.appendChild(t);
+    t.querySelector('select').addEventListener('change', e => { if (BE) BE.emitEvent('trigIn', { name: e.target.value }); });
+  }
+}
+function showTrig(v, t) {
+  const id = s => (v === 4 ? 'd' : '') + s + (v === 4 ? '' : v);
+  const on = document.getElementById(id('seq')); if (!on) return;
+  on.classList.toggle('on', !!t[0]);
+  const d = document.getElementById(id('sdir')); d.textContent = DIRS[t[1]] || '→'; d.title = 'Direction: ' + DIR_TIPS[t[1]] + ' (click to change)';
+  document.getElementById(id('sch')).textContent = 'CH ' + (t[2] + 1);
+}
+function trigStatus(s) {
+  ensureSeqUI();
+  if (s.voices) s.voices.forEach((x, v) => { if (x.trig) { TRIG.v[v] = x.trig; showTrig(v, x.trig); } });
+  if (s.dtrig) { TRIG.d = s.dtrig; showTrig(4, s.dtrig); }
+  if (s.midiIns) {
+    const sel = document.getElementById('trig-in');
+    if (sel && document.activeElement !== sel) {
+      const want = ['', ...s.midiIns];
+      if (s.trigIn && !want.includes(s.trigIn)) want.push(s.trigIn);          // saved input that is not connected right now
+      const have = [...sel.options].map(o => o.value);
+      if (want.join('\n') !== have.join('\n')) sel.innerHTML = want.map(n => `<option value="${n.replace(/"/g, '&quot;')}">${n ? n.replace(/</g, '&lt;') : 'All inputs'}${n && !s.midiIns.includes(n) ? ' (not connected)' : ''}</option>`).join('');
+      sel.value = s.trigIn || '';
+    }
+  }
+}
+ensureSeqUI();

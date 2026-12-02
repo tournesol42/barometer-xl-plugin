@@ -14,7 +14,8 @@ BarometerEditor::BarometerEditor(BarometerProcessor& p) : AudioProcessorEditor(&
             Cmd c; c.voice = (int)v.getProperty("v", 0); c.type = (int)v.getProperty("t", 0);
             c.a = (double)v.getProperty("a", 0.0); c.b = (double)v.getProperty("b", 0.0);
             proc.push(c);
-        });
+        })
+        .withEventListener("trigIn", [this](juce::var v) { proc.setTrigInput(v.getProperty("name", "").toString()); });
     web = std::make_unique<juce::WebBrowserComponent>(opts);
     addAndMakeVisible(*web);
     web->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
@@ -70,7 +71,13 @@ void BarometerEditor::timerCallback() {
         x->setProperty("queued", juce::String(v.queued)); x->setProperty("ckQueued", juce::String(v.ckQueued));
         x->setProperty("seqI", v.seqI); x->setProperty("seqN", v.seqN); x->setProperty("seqPending", v.seqPending);
         x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
+        x->setProperty("trig", juce::Array<juce::var>{ v.trig.on, v.trig.dir, v.trig.ch, v.trig.pos });
         vs.add(juce::var(x.get()));
+    }
+    o->setProperty("dtrig", juce::Array<juce::var>{ u.dtrig.on, u.dtrig.dir, u.dtrig.ch, u.dtrig.pos });
+    if (ovTick % 30 == 0) {   // MIDI inputs for the sequencers' selector (≈1 s)
+        juce::Array<juce::var> ins; for (const auto& n : proc.midiInputNames()) ins.add(n);
+        o->setProperty("midiIns", ins); o->setProperty("trigIn", proc.getTrigInput());
     }
     o->setProperty("voices", vs);
     {   // delay bus

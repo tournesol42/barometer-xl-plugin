@@ -82,6 +82,8 @@ struct DlyState {
     OtisState o;
     DlyState() { for (bool& n : o.notes) n = true; }
 };
+// MIDI command sequencer: each note on the chosen channel fires the next command (lane) or stored snapshot (delay)
+struct TrigSeq { bool on = false; int dir = 0; /* 0 forward, 1 backward, 2 random */ int ch = 0; /* 0–15 */ int pos = -1; char held = 0; bool heldClock = false; uint32_t fired = 0; };
 struct SeqTmp { bool micro = false, grain = false, res = false, ghost = false, stut = false, loop = false; };
 
 struct VoiceCtl {
@@ -105,6 +107,7 @@ struct VoiceCtl {
     // STOCHASTIC
     bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
     CkState ck;
+    TrigSeq trig;
 };
 struct PgCell { bool held = false, latched = false, fading = false; double t0 = 0, ft0 = 0, fs = 0; double flashAt = -1e9; };
 
@@ -149,7 +152,10 @@ public:
     void otSetLock(bool on) { dly.o.lock = on; dly.cur = -1; otSend(); }
     void otSetSlew(double s) { dly.o.slew = s; dly.cur = -1; otSend(); }
     void otLearn(int h) { dly.o.learn = dly.o.learn == h ? -1 : h; }
-    void midiCC(int status, int cc, int val);       // any MIDI input: the Otis speed fader
+    void midiCC(int status, int cc, int val);
+    void midiNote(int ch, bool on);                  // the selected MIDI input: notes drive the command sequencers
+    void trigSet(int v, int field, int val);         // v 0–3 lanes, 4 = delay; field 0 on, 1 dir, 2 ch
+    TrigSeq dtrig;                                   // the delay's sequencer (steps through stored snapshots)       // any MIDI input: the Otis speed fader
     void dlySendAll();                              // push the whole delay state to the engine
     void pushAll();                                 // after a state restore: every lane + the delay to the engine
     DlyState dly;

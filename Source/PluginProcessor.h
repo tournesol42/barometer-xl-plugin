@@ -36,7 +36,8 @@ enum CmdType {
     C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */,
     C_GRID_KEY,        /* a = x, b = y, voice = down */
     C_CLR_NOW, C_DLY_GREC_RAW,
-    C_TAPE_LOADED      /* voice: its tape was filled from the saved set */ };
+    C_TAPE_LOADED      /* voice: its tape was filled from the saved set */,
+    C_TRIG             /* voice 0–3 or 4 = delay; a = field (0 on, 1 dir, 2 ch), b = value */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -44,8 +45,9 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
+    bxl::TrigSeq trig;
 };
-struct UiState { uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
+struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
 class BarometerProcessor : public juce::AudioProcessor, private juce::Timer, private juce::MidiInputCallback {
 public:
@@ -105,11 +107,20 @@ public:
 private:
     // MIDI CC from any of the Mac's MIDI inputs (as in the browser version) → lock-free queue → audio thread
     void timerCallback() override;                 // (message thread) open newly connected MIDI inputs
+public:
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
+private:
     std::vector<std::unique_ptr<juce::MidiInput>> midiIns; juce::StringArray midiOpen;
     // the Otis MIDI fader mapping is kept between sessions (the browser used localStorage)
     std::unique_ptr<juce::PropertiesFile> settings; int savedMap = -2;
     std::unique_ptr<GridLink> grid;
+    // the MIDI input the command sequencers listen to (device name; empty = every input)
+    juce::SpinLock trigInLock; juce::String trigIn; bool trigInSet = false;
+public:
+    void setTrigInput(const juce::String& name) { const juce::SpinLock::ScopedLockType lk(trigInLock); trigIn = name; trigInSet = true; }
+    juce::String getTrigInput() { const juce::SpinLock::ScopedLockType lk(trigInLock); return trigIn; }
+    juce::StringArray midiInputNames() const { juce::StringArray a; for (const auto& d : juce::MidiInput::getAvailableDevices()) a.add(d.name); return a; }
+private:
     juce::AbstractFifo ccFifo{ 256 }; std::array<std::array<int, 3>, 256> ccs;
     void publish(double bpm, double ppq);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BarometerProcessor)

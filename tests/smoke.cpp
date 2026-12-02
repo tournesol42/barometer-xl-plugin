@@ -229,6 +229,38 @@ int main() {
     check(std::abs(u2.v[2].params[bxl::PR_FILTER] - 0.37) < 1e-9, "control state survives it too"); }
   { BarometerProcessor e; e.setPlayConfigDetails(2, 2, sr, B); e.prepareToPlay(sr, B); juce::MemoryBlock m0; e.getStateInformation(m0);
     std::printf("      empty set state: %d bytes\n", (int)m0.getSize()); }
+  // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
+  { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
+    auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };
+    auto fl = [&](int k) { return p.readUi().v[0].flash[k]; };
+    const auto f0 = fl(0), f1 = fl(1);
+    note(0, true); note(0, false); check(fl(0) == f0, "SEQ off: notes ignored");
+    cmd(0, C_TRIG, 0, 1); cmd(0, C_TRIG, 2, 2); run(0.02);                       // lane 1: on, channel 3
+    note(0, true); note(0, false); check(fl(0) == f0, "other channel ignored");
+    note(2, true); note(2, false); check(fl(0) == f0 + 1, "SEQ forward: 1st note → F");
+    note(2, true); note(2, false); check(fl(1) == f1 + 1 && p.readUi().v[0].trig.pos == 1, "2nd note → R");
+    for (int i = 0; i < 8; i++) { note(2, true); note(2, false); }               // → index 9 (M)
+    note(2, true); auto u2 = p.readUi(); check(u2.v[0].stut && u2.v[0].trig.pos == 10, "11th note → S, held while the gate is high");
+    note(2, false); check(!p.readUi().v[0].stut, "note off → S released");
+    note(2, true); note(2, false); note(2, true); note(2, false); check(p.readUi().v[0].trig.pos == 0, "wraps to the first command");
+    cmd(0, C_TRIG, 1, 1); run(0.02); note(2, true); note(2, false); check(p.readUi().v[0].trig.pos == 11, "backward: 0 → last");
+    note(2, true); note(2, false); check(p.readUi().v[0].trig.pos == 10, "backward steps down");
+    cmd(0, C_TRIG, 1, 2); run(0.02); bool inRange = true; for (int i = 0; i < 20; i++) { note(2, true); note(2, false); const int q2 = p.readUi().v[0].trig.pos; inRange &= q2 >= 0 && q2 < 12; }
+    check(inRange, "random stays inside the command list");
+    cmd(0, C_TRIG, 1, 0); cmd(0, C_MODE, 2); run(0.05);                         // CLOCK: the 13 CLOCK commands
+    { const auto c0 = p.readUi().v[0].ckFlash[0]; cmd(0, C_TRIG, 0, 0); cmd(0, C_TRIG, 0, 1); run(0.02);
+      const int before = p.readUi().v[0].trig.pos; note(2, true); note(2, false); const auto u3 = p.readUi();
+      check(u3.v[0].trig.pos == (before + 1) % 12 && u3.v[0].trig.held == 0, "CLOCK: next command fired, released on note off"); (void)c0; }
+    cmd(0, C_MODE, 0); run(0.05);
+    // delay: steps through stored snapshots only
+    cmd(4, C_TRIG, 0, 1); cmd(4, C_TRIG, 2, 5); run(0.02);
+    int stored = 0; for (int i = 0; i < 20; i++) stored += p.readUi().dly.snaps[i].used;
+    bool onlyUsed = true; int seen = -1; for (int i = 0; i < 6; i++) { note(5, true); note(5, false); run(0.3); const auto u4 = p.readUi(); onlyUsed &= u4.dly.snaps[u4.dtrig.pos].used; if (i == 0) seen = u4.dtrig.pos; }
+    check(stored > 0 && onlyUsed && seen >= 0, "delay SEQ: only stored snapshots are recalled");
+    { juce::MemoryBlock m3; p.getStateInformation(m3); BarometerProcessor r; r.setPlayConfigDetails(2, 2, sr, B); r.prepareToPlay(sr, B); r.setStateInformation(m3.getData(), (int)m3.getSize());
+      juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); b2.clear(); r.processBlock(b2, m2); const auto ur = r.readUi();
+      check(ur.v[0].trig.on && ur.v[0].trig.ch == 2 && ur.dtrig.on && ur.dtrig.ch == 5, "sequencer settings saved with the set"); }
+  }
   cmd(0, C_MODE, 0); run(0.05);
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 

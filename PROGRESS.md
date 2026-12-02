@@ -92,6 +92,18 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   before the page listened was lost). Also: a sample-rate change (Live restores, then sets the rate) now carries the
   tapes (resampled) and the control state into the rebuilt engine instead of dropping them.
 
+## Session 10 — MIDI command sequencers (2026-12-02)
+- Each lane: SEQ on/off, direction (→ forward, ← backward, ? random), CH 1–16, in the lane strip after DIV/Q.
+  Every MIDI note on that channel fires the lane's next command in on-screen order: TAPE commands
+  (F R + - ! $ 1 P L M S E) in TAPE and STOCH, the 13 CLOCK commands in CLOCK. Holds (S, E, BEAT RPT, …) follow the
+  gate: note off releases. Quantize applies as for a key press (QUANT/DIV, CLOCK Q).
+- Delay: the same three controls in the SNAPSHOTS row; steps through stored snapshots only (empty slots skipped).
+- MIDI IN (header): the input the sequencers listen to; default the IAC bus, or All inputs. CCs (Otis fader) still
+  come from every input.
+- Saved with the set (state v3): per-sequencer on/dir/ch/position + the MIDI IN name. Older sets load with SEQ off.
+- Smoke: 82 checks (forward/backward/random, wrap, holds, other channel ignored, CLOCK, delay stored-only, save).
+- STOCH mode uses the TAPE command list (asked Tommy; default kept unless he says otherwise).
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

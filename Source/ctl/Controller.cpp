@@ -790,6 +790,57 @@ void Controller::midiCC(int st, int cc, int v) {
     }
 }
 
+// ── MIDI command sequencer ──
+static int trigStep(TrigSeq& t, int n, int r) {             // next index in 0..n-1 (r = a random index)
+    if (n <= 0) return -1;
+    if (t.dir == 2) t.pos = r;
+    else if (t.dir == 1) t.pos = t.pos <= 0 || t.pos >= n ? n - 1 : t.pos - 1;
+    else t.pos = t.pos < 0 || t.pos >= n - 1 ? 0 : t.pos + 1;
+    return t.pos;
+}
+void Controller::midiNote(int ch, bool on) {
+    for (auto& vo : vc) {
+        auto& t = vo.trig; if (!t.on || t.ch != ch) continue;
+        if (t.held) {                                       // release the previous command (holds follow the gate)
+            if (t.heldClock) clockKey(vo.v, t.held, false); else { Action a; a.k = t.held; a.up = true; userAction(vo.v, a); }
+            t.held = 0;
+        }
+        if (!on) continue;
+        const bool ck = mode == MODE_CLOCK; const int n = ck ? NUM_CK : NUM_COMMANDS;
+        const int i = trigStep(t, n, rndi(n)); if (i < 0) continue;
+        const char k = ck ? CLOCK_KEYS[i] : COMMAND_KEYS[i];
+        if (ck) clockKey(vo.v, k, true); else { Action a; a.k = k; a.up = false; userAction(vo.v, a); }
+        t.held = k; t.heldClock = ck; t.fired++;
+    }
+    auto& t = dtrig;
+    if (on && t.on && t.ch == ch) {                          // delay: next stored snapshot (empty slots skipped)
+        int used[20], n = 0; for (int i = 0; i < 20; i++) if (dly.snaps[i].used) used[n++] = i;
+        if (n) {
+            int j = -1; for (int q = 0; q < n; q++) if (used[q] == t.pos) j = q;   // where we are among the stored ones
+            TrigSeq tmp = t; tmp.pos = j;
+            if (j < 0 && t.dir != 2) {                          // the current slot was emptied: continue from its neighbour
+                if (t.dir == 0) { tmp.pos = -1; for (int q = 0; q < n; q++) if (used[q] < t.pos) tmp.pos = q; }
+                else { tmp.pos = n; for (int q = n - 1; q >= 0; q--) if (used[q] > t.pos) tmp.pos = q; }
+            }
+            const int q = trigStep(tmp, n, rndi(n));
+            t.pos = used[q]; t.fired++;
+            dly.pendHasSnap = true; dly.pendSnap = t.pos; dlyQueuePend();
+        }
+    }
+}
+void Controller::trigSet(int v, int field, int val) {
+    TrigSeq& t = v == 4 ? dtrig : vc[std::max(0, std::min(3, v))].trig;
+    if (field == 0) {
+        t.on = val != 0;
+        if (!t.on && t.held && v < 4) {                    // switched off mid-gate: release the held command
+            if (t.heldClock) clockKey(v, t.held, false); else { Action a; a.k = t.held; a.up = true; userAction(v, a); }
+            t.held = 0;
+        }
+    }
+    else if (field == 1) t.dir = std::max(0, std::min(2, val));
+    else if (field == 2) t.ch = std::max(0, std::min(15, val));
+}
+
 void Controller::dlySecs(double* out) const { for (int h = 0; h < 2; h++) out[h] = dly.free ? dly.ft[h] : DLY_DIVS[dly.div[h]].b * 60 / dlyBpm(); }
 void Controller::dlySendTime(bool glide) {
     if (!delay) return;

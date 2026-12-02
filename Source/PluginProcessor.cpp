@@ -22,14 +22,19 @@ void BarometerProcessor::timerCallback() {
         else if (now != savedMap) { savedMap = now; settings->setValue("otisMidi", now); settings->saveIfNeeded(); }
     }
     for (const auto& d : juce::MidiInput::getAvailableDevices()) {
+        if (!trigInSet && d.name.containsIgnoreCase("IAC")) setTrigInput(d.name);   // default for the sequencers: the IAC bus
         if (midiOpen.contains(d.identifier)) continue;
         if (auto in = juce::MidiInput::openDevice(d.identifier, this)) { in->start(); midiIns.push_back(std::move(in)); midiOpen.add(d.identifier); }
     }
 }
-void BarometerProcessor::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m) {
-    if (!m.isController()) return;
+void BarometerProcessor::handleIncomingMidiMessage(juce::MidiInput* src, const juce::MidiMessage& m) {
+    std::array<int, 3> c;
+    if (m.isController()) c = { 0xB0 | (m.getChannel() - 1), m.getControllerNumber(), m.getControllerValue() };
+    else if (m.isNoteOnOrOff()) {                                // notes: only from the input chosen for the sequencers
+        { const juce::SpinLock::ScopedLockType lk(trigInLock); if (trigIn.isNotEmpty() && (!src || src->getName() != trigIn)) return; }
+        c = { (m.isNoteOn() ? 0x90 : 0x80) | (m.getChannel() - 1), m.getNoteNumber(), m.isNoteOn() ? 1 : 0 };
+    } else return;
     int s1, n1, s2, n2; ccFifo.prepareToWrite(1, s1, n1, s2, n2);
-    const std::array<int, 3> c{ 0xB0 | (m.getChannel() - 1), m.getControllerNumber(), m.getControllerValue() };
     if (n1 > 0) ccs[(size_t)s1] = c; else if (n2 > 0) ccs[(size_t)s2] = c;
     ccFifo.finishedWrite(n1 + n2);
 }
@@ -123,6 +128,7 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_OT_LEARN: C.otLearn(0); break;
         case C_CLR_NOW: C.clearTape(v); break;
         case C_TAPE_LOADED: C.vc[v].tapeEmpty = false; break;
+        case C_TRIG: C.trigSet(juce::jlimit(0, 4, c.voice), (int)c.a, (int)c.b); break;
         case C_DLY_GREC_RAW: C.dlyGRec(); break;
         case C_GRID_KEY: C.gridKey((int)c.a, (int)c.b, c.voice != 0); break;
         case C_OT_MAP: { const int m = (int)c.a; C.dly.o.hasMap = m >= 0; C.dly.o.mapCh = m / 128; C.dly.o.mapCc = m % 128; break; }
@@ -147,8 +153,9 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     // MIDI CC: from the host (MIDI routed to the plugin) and from any MIDI input on the computer
     for (const auto m : midi) { const auto mm = m.getMessage(); if (mm.isController()) C.midiCC(0xB0 | (mm.getChannel() - 1), mm.getControllerNumber(), mm.getControllerValue()); }
     { int s1, n1, s2, n2; ccFifo.prepareToRead(ccFifo.getNumReady(), s1, n1, s2, n2);
-      for (int i = 0; i < n1; i++) { const auto& c = ccs[(size_t)(s1 + i)]; C.midiCC(c[0], c[1], c[2]); }
-      for (int i = 0; i < n2; i++) { const auto& c = ccs[(size_t)(s2 + i)]; C.midiCC(c[0], c[1], c[2]); }
+      auto one = [&C](const std::array<int, 3>& c) { if ((c[0] & 0xF0) == 0xB0) C.midiCC(c[0], c[1], c[2]); else C.midiNote(c[0] & 15, (c[0] & 0xF0) == 0x90); };
+      for (int i = 0; i < n1; i++) one(ccs[(size_t)(s1 + i)]);
+      for (int i = 0; i < n2; i++) one(ccs[(size_t)(s2 + i)]);
       ccFifo.finishedRead(n1 + n2); }
 
     // host transport → controller clock (24 PPQN ticks, at their exact sample)
@@ -229,7 +236,9 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
+        u.trig = vo.trig;
     }
+    ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;
     for (int c = 0; c < 64; c++) { ui.pgLvl[c] = (float)C.cellLevel(c); ui.pgFlash[c] = (float)C.cellFlash(c); ui.pgLatched[c] = C.pg[c].latched; }
     ui.quant = C.quant; ui.hostPlaying = C.hostPlaying; ui.monOn = monOn; ui.bpm = bpm; ui.ppq = ppq; ui.tick = C.tick;
@@ -279,6 +288,7 @@ void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
     }
     juce::ValueTree t("BarometerXL"); t.setProperty("version", kStateVersion, nullptr);
     if (!st.isVoid()) t.setProperty("json", juce::JSON::toString(st, true), nullptr);
+    if (trigInSet) t.setProperty("trigIn", getTrigInput(), nullptr);
     // tapes: encoded here (message thread), never on the audio thread
     if (ctl) for (int v = 0; v < NVX; v++) {
         if (!voices[v]) continue;
@@ -303,6 +313,7 @@ void BarometerProcessor::setStateInformation(const void* data, int size) {
         { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
         hasPendingLoad = true;                                   // control state: applied at the start of the next audio block
     }
+    if (t.hasProperty("trigIn")) setTrigInput(t["trigIn"].toString());
     for (int i = 0; i < t.getNumChildren(); i++) {               // tapes: decoded now (message thread)
         const auto tp = t.getChild(i); if (!tp.hasType("tape")) continue;
         const int v = tp["lane"]; if (v < 0 || v >= NVX) continue;
