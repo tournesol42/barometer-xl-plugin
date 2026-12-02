@@ -81,6 +81,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   thread (falls back to a direct copy when the host isn't running audio).
 - Smoke test: save → load into a new instance compares everything (all pass).
 
+## Decided, not built yet (Tommy, 2026-12-02)
+- Save the tapes inside the Ableton set: only the recorded part of each lane, 24-bit FLAC (JUCE FlacAudioFormat),
+  base64 in the state, loaded back into the tapes on open. Start this when Tommy says go.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.
