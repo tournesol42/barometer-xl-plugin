@@ -570,7 +570,7 @@ void TapeVoice::process(const float* iL, const float* iR, float* oL, float* oR, 
         { const int b0 = (int)(loopStart / binSize), b1 = std::min(BINS - 1, (int)(loopEnd / binSize)); float mx = 0;
           for (int b = b0; b <= b1; b++) mx = std::max(mx, heads[0].ov[(size_t)b]); status.tapePk = mx; }
         inPk = 0; outPk = 0;
-        if (ovDirty && ++ovCount >= 2) { ovCount = 0; ovDirty = false; status.ovReady = true; }
+        if (ovDirty && ++ovCount >= 2) { ovCount = 0; ovDirty = false; status.ovReady = true; status.ovVersion++; }
     }
 }
 

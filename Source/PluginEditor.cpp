@@ -20,8 +20,8 @@ BarometerEditor::BarometerEditor(BarometerProcessor& p) : AudioProcessorEditor(&
     web->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
 #endif
     setResizable(true, true);
-    setResizeLimits(800, 500, 2400, 1600);
-    setSize(1100, 640);
+    setResizeLimits(900, 600, 2600, 1800);
+    setSize(1320, 900);
     startTimerHz(30);
 }
 BarometerEditor::~BarometerEditor() { stopTimer(); }
@@ -32,7 +32,7 @@ std::optional<juce::WebBrowserComponent::Resource> BarometerEditor::getResource(
     if (path == "index.html") {
         std::vector<std::byte> data((size_t)BinaryData::index_htmlSize);
         std::memcpy(data.data(), BinaryData::index_html, data.size());
-        return juce::WebBrowserComponent::Resource{ std::move(data), "text/html" };
+        return juce::WebBrowserComponent::Resource{ std::move(data), "text/html; charset=utf-8" };
     }
     return std::nullopt;
 }
@@ -64,6 +64,11 @@ void BarometerEditor::timerCallback() {
           k->setProperty("pvL", v.ckPv[0]); k->setProperty("pvR", v.ckPv[1]);
           juce::Array<juce::var> f2, h2; for (int i = 0; i < bxl::NUM_CK; i++) { f2.add((int)v.ckFlash[i]); h2.add(v.ckHeld[i]); }
           k->setProperty("flash", f2); k->setProperty("held", h2); x->setProperty("ck", juce::var(k.get())); }
+        x->setProperty("home", juce::Array<juce::var>{ v.home[0], v.home[1] }); x->setProperty("loopBars", v.loopBars); x->setProperty("homeBars", v.homeBars);
+        x->setProperty("phase", juce::Array<juce::var>{ v.phase2[0], v.phase2[1] }); x->setProperty("rate", juce::Array<juce::var>{ v.rate2[0], v.rate2[1] });
+        x->setProperty("eloop", juce::Array<juce::var>{ v.engLoop[0], v.engLoop[1] });
+        x->setProperty("queued", juce::String(v.queued)); x->setProperty("ckQueued", juce::String(v.ckQueued));
+        x->setProperty("seqI", v.seqI); x->setProperty("seqN", v.seqN); x->setProperty("seqPending", v.seqPending);
         x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
         vs.add(juce::var(x.get()));
     }
@@ -76,6 +81,7 @@ void BarometerEditor::timerCallback() {
         D->setProperty("glide", d.glide); D->setProperty("cur", d.cur); D->setProperty("pend", juce::Array<juce::var>{ d.pend && d.pendHasDiv[0] ? d.pendDiv[0] : -1, d.pend && d.pendHasDiv[1] ? d.pendDiv[1] : -1 }); D->setProperty("free", d.free); D->setProperty("ft", arr2(d.ft));
         D->setProperty("fbHeld", juce::Array<juce::var>{ d.fbHeld[0], d.fbHeld[1] });
         juce::Array<juce::var> sn; for (const auto& x : d.snaps) sn.add(x.used); D->setProperty("snaps", sn);
+        D->setProperty("pendSnap", d.pend && d.pendHasSnap ? d.pendSnap : -1);
         D->setProperty("snapHeld", d.snapHeld); D->setProperty("flashStore", d.flashStore);
         D->setProperty("grec", d.gs.rec); D->setProperty("gplay", d.gs.play); D->setProperty("gn", d.gs.nev);
         const auto& ot = d.o; juce::DynamicObject::Ptr O = new juce::DynamicObject();
@@ -87,6 +93,11 @@ void BarometerEditor::timerCallback() {
     }
     juce::Array<juce::var> pl, pf; for (int c = 0; c < 64; c++) { pl.add(u.pgLatched[c] ? -1.0 : (double)u.pgLvl[c]); pf.add((double)u.pgFlash[c]); }
     o->setProperty("pg", pl); o->setProperty("pgf", pf);
+    if (++ovTick % 3 == 0) {   // waveform overviews, ≈10 Hz, only when a tape changed
+        juce::Array<juce::var> ovs; bool any = false;
+        for (int v = 0; v < bxl::NV; v++) { const auto b = proc.overviewB64(v, ovSent[v]); ovs.add(b); any |= b.isNotEmpty(); }
+        if (any) o->setProperty("ov", ovs);
+    }
     if (++cellsTick % 30 == 1) o->setProperty("cells", juce::JSON::parse(proc.cellsJson()));   // the playground's step names (tooltips)
     web->emitEventIfBrowserIsVisible("status", juce::var(o.get()));
 #else

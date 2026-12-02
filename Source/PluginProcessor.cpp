@@ -108,6 +108,8 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_OT_LOCK: C.otSetLock(c.a != 0); break;
         case C_OT_SLEW: C.otSetSlew(c.a); break;
         case C_OT_LEARN: C.otLearn(0); break;
+        case C_CLR_NOW: C.clearTape(v); break;
+        case C_DLY_GREC_RAW: C.dlyGRec(); break;
         case C_GRID_KEY: C.gridKey((int)c.a, (int)c.b, c.voice != 0); break;
         case C_OT_MAP: { const int m = (int)c.a; C.dly.o.hasMap = m >= 0; C.dly.o.mapCh = m / 128; C.dly.o.mapCc = m % 128; break; }
         default: break;
@@ -198,6 +200,12 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         for (int k = 0; k < bxl::NUM_COMMANDS; k++) u.flash[k] = vo.flash[k];
         u.armed = vo.armed; u.pressure = vo.pressure; u.seqActive = vo.seq.active; u.seqCell = vo.seq.cell;
         u.seqStep = vo.seq.active && vo.seq.i >= 0 && vo.seq.i < vo.seq.n ? (int)vo.seq.steps[vo.seq.i].type : -1;
+        u.seqI = vo.seq.i; u.seqN = vo.seq.n; u.seqPending = vo.seq.pending;
+        u.home[0] = vo.home[0]; u.home[1] = vo.home[1]; u.loopBars = vo.loopBars; u.homeBars = vo.homeBars;
+        for (int h = 0; h < 2; h++) { u.phase2[h] = st.phase[h]; u.rate2[h] = st.rate[h]; u.engLoop[h] = st.loop[h]; }
+        { int n = 0; for (int i = 0; i < vo.nq && n < 15; i++) if (vo.queue[(size_t)i].k) u.queued[n++] = vo.queue[(size_t)i].k; u.queued[n] = 0; }
+        { int n = 0; for (int i = 0; i < vo.ck.nq && n < 15; i++) u.ckQueued[n++] = vo.ck.q[(size_t)i].first; u.ckQueued[n] = 0; }
+        u.ovVersion = st.ovVersion;
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
@@ -213,6 +221,19 @@ UiState BarometerProcessor::readUi() {
     UiState s = ui;
     ui.inPk = ui.outPk = 0; for (auto& v : ui.v) v.out = 0;   // peaks since the last read
     return s;
+}
+
+juce::String BarometerProcessor::overviewB64(int v, uint32_t& ver) {
+    if (!voices[v]) return {};
+    const uint32_t now = voices[v]->status.ovVersion;
+    if (now == ver) return {};
+    ver = now;
+    std::vector<uint16_t> out(4096);
+    for (int h = 0; h < 2; h++) {
+        const auto& ov = voices[v]->overview(h);
+        for (int i = 0; i < 2048; i++) { float m = 0; for (int k = 0; k < 4; k++) m = std::max(m, ov[(size_t)(i * 4 + k)]); out[(size_t)(h * 2048 + i)] = (uint16_t)juce::jlimit(0, 65535, (int)std::lround(m * 65535.0)); }
+    }
+    return juce::Base64::toBase64(out.data(), out.size() * 2);
 }
 
 juce::String BarometerProcessor::cellsJson() {

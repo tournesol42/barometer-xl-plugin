@@ -1,0 +1,157 @@
+// ═══════════ PLUGIN BRIDGE ═══════════
+// The page above is the browser version's interface. Here: (1) every action goes to the plugin as a command,
+// (2) the plugin's state (30× a second) is copied into the page's own state objects (V, S, PG, S.dly), so all the
+// browser's drawing code (lanes, reels, waveforms, keys, playground, delay panel) runs unchanged.
+window.setInterval = window.__realSetInterval;
+const BE = window.__JUCE__ && window.__JUCE__.backend;
+const CMD = /*CMD_ENUM*/{};
+const tx = (t, v = 0, a = 0, b = 0) => { if (BE) BE.emitEvent('cmd', { t: CMD[t], v, a, b }); };
+const MODES = ['tape', 'stoch', 'clock'];
+
+// ── actions → plugin ──
+userAction = (vo, a) => { if (a.k) tx('C_ACTION', vo.v, a.k.charCodeAt(0), a.up ? 1 : 0); else tx('C_RATEKEY', vo.v, a.r); };
+togglePlay = vo => tx('C_PLAY_TOGGLE', vo.v);
+toggleRec = vo => { tx('C_REC_DOWN', vo.v); tx('C_REC_UP', vo.v); };
+recDown = vo => tx('C_REC_DOWN', vo.v);
+recUp = vo => tx('C_REC_UP', vo.v);
+clearDown = vo => { document.getElementById(`b${vo.v}-clr`).classList.add('holding'); tx('C_CLR_DOWN', vo.v); };
+clearUp = vo => { document.getElementById(`b${vo.v}-clr`).classList.remove('holding'); tx('C_CLR_UP', vo.v); };
+clearTape = vo => tx('C_CLR_NOW', vo.v);                  // reel hub held 2 s (timer stays in the page)
+toggleEnv = vo => tx('C_ENV', vo.v);
+toggleGestRec = vo => tx('C_GREC', vo.v);
+toggleGestPlay = vo => tx('C_GPLAY', vo.v);
+cycleDiv = (vo, d = 1) => tx('C_DIV', vo.v, d);
+setParam = (vo, id, val) => {
+  const i = PARAMS.findIndex(p => p.id === id); if (i < 0) return;
+  vo.params[id] = val; const o = document.getElementById(`o${vo.v}-${id}`); if (o) o.textContent = PARAMS[i].fmt(val);
+  tx('C_PARAM', vo.v, i, val);
+};
+setLoop = (vo, s, e, keepHome) => {                       // loop brackets dragged on the waveform
+  const minLen = 0.05; s = Math.max(0, Math.min(s, MAX_LOOP - minLen)); e = Math.max(s + minLen, Math.min(e, MAX_LOOP));
+  vo.params.loopS = s; vo.params.loopE = e; vo.loop = [s, e]; if (!keepHome) vo.home = [s, e]; vo.loopBars = 0;
+  tx('C_SETLOOP', vo.v, s, e);
+};
+setQuant = on => tx('C_QUANT', 0, on ? 1 : 0);
+setMode = m => tx('C_MODE', 0, Math.max(0, MODES.indexOf(m)));
+clockKey = (vo, k, down) => tx('C_CK_KEY', vo.v, k.charCodeAt(0), down ? 1 : 0);
+ckNote = (vo, i) => tx('C_CK_NOTE', vo.v, i);
+pgKey = (cell, down) => tx('C_PG', 0, cell, down ? 1 : 0);
+setMonitor = () => tx('C_MON', 0, S.monOn ? 1 : 0, S.monLvl);
+dlySetDiv = (h, i) => tx('C_DLY_DIV', h, i);
+dlySetFb = (h, v) => tx('C_DLY_FB', h, v);
+dlyToggleLink = () => tx('C_DLY_LINK');
+dlyFbJump = (h, on) => tx('C_DLY_FBJ', h, on ? 1 : 0);
+dlySetFilter = v => tx('C_DLY_FLT', 0, v);
+dlySetSend = (v, x) => tx('C_SEND', v, x);
+dlyClear = h => tx('C_DLY_CLR', 0, h.includes(0) ? 1 : 0, h.includes(1) ? 1 : 0);
+dlySetFree = on => tx('C_DLY_FREE', 0, on ? 1 : 0);
+dlySetFreeTime = (h, sec) => tx('C_DLY_FT', h, sec);
+dlySnapDown = i => tx('C_SNAP_DOWN', 0, i);
+dlySnapUp = i => tx('C_SNAP_UP', 0, i);
+dlyGRec = () => tx('C_DLY_GREC_RAW');
+dlyGPlay = () => tx('C_DLY_GPLAY');
+dlyGCycle = () => tx('C_DLY_GREC');
+otToggleNote = i => tx('C_OT_NOTE', 0, i);
+otSetSemi = (h, n) => tx('C_OT_SEMI', 0, n);
+otSetSpeed = (h, raw) => tx('C_OT_SPEED', 0, raw);
+otFlip = () => tx('C_OT_FLIP');
+otMul = (h, f) => tx('C_OT_MUL', 0, f);
+// the browser's engine / MIDI / grid code is not used in the plugin
+startAudio = async () => {}; initMIDI = async () => {}; connectGrid = async () => {}; gridLEDs = () => {}; playClick = () => {};
+
+// controls whose browser handlers change local state directly: re-wire them to the plugin
+const rewire = (id, ev, fn) => { const el = document.getElementById(id); if (!el) return; const c = el.cloneNode(true); el.replaceWith(c); c.addEventListener(ev, fn); return c; };
+rewire('dglide', 'pointerdown', () => tx('C_DLY_GLIDE', 0, S.dly.glide ? 0 : 1));
+rewire('oslew', 'input', e => tx('C_OT_SLEW', 0, +e.target.value));
+rewire('olock', 'pointerdown', () => tx('C_OT_LOCK', 0, S.dly.o.lock ? 0 : 1));
+rewire('olr-0', 'pointerdown', () => tx('C_OT_LEARN'));
+V.forEach(vo => {
+  rewire('arm' + vo.v, 'pointerdown', () => tx('C_ARM', vo.v));
+  PRESSURE.forEach((_, i) => rewire(`pr${vo.v}-${i}`, 'pointerdown', () => tx('C_PRESSURE', vo.v, i)));
+});
+
+// ── plugin state → page ──
+const STEP_KEY = {}; for (const k in STEP_NAMES) STEP_KEY[STEP_NAMES[k]] = k;
+const lastFl = V.map(() => []), lastCkFl = V.map(() => []);
+let pgState = null, lastMode = -1, lastQuant = null;
+function applyMode(m) {                                    // the DOM part of the browser's setMode
+  S.mode = MODES[m];
+  document.getElementById('mode-btn').textContent = { stoch: 'STOCHASTIC', clock: 'CLOCK' }[S.mode] || 'TAPE';
+  document.getElementById('mode-btn').classList.toggle('on', S.mode !== 'tape');
+  document.getElementById('bottom').classList.toggle('stoch', S.mode === 'stoch');
+  document.getElementById('bottom').classList.toggle('clock', S.mode === 'clock');
+  dlyOpen(S.dly.open);
+  V.forEach(refreshUI);
+}
+function decodeOv(b64) {
+  const bin = atob(b64), u = new Uint16Array(bin.length / 2);
+  for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+  const n = u.length / 2, L = new Float32Array(n), R = new Float32Array(n);
+  for (let i = 0; i < n; i++) { L[i] = u[i] / 65535; R[i] = u[n + i] / 65535; }
+  return [L, R];
+}
+function onStatus(s) {
+  if (s.mode !== lastMode) { lastMode = s.mode; applyMode(s.mode); }
+  if (s.quant !== lastQuant) { lastQuant = s.quant; S.quant = s.quant;
+    document.getElementById('quant-btn').textContent = s.quant ? 'QUANT' : 'FREE'; document.getElementById('quant-btn').classList.toggle('on', s.quant); }
+  S.bpm = s.bpm; S.tick = s.tick; S.clockRunning = s.playing; S.lastClock = performance.now(); S.midiIn = true; S.ppq = s.ppq;
+  S.inPk = Math.max(S.inPk * 0.85, s.in); S.monOn = s.mon;
+  document.getElementById('mon-btn').classList.toggle('on', s.mon);
+  document.getElementById('led-audio').className = 'led on';
+  document.getElementById('led-grid').className = s.grid ? 'led on' : 'led';
+  if (s.cells) s.cells.forEach((vars, c) => { const el = document.getElementById('pgc' + c); if (el) el.title = vars.join('\n'); });
+  if (s.ov) s.ov.forEach((b, v) => { if (b) { V[v].ov = decodeOv(b); V[v].ovVer = (V[v].ovVer || 0) + 1; } });
+  pgState = { lv: s.pg, fl: s.pgf };
+  s.voices.forEach((x, v) => {
+    const vo = V[v];
+    vo.playing = x.p; vo.rec = x.r; vo.recArm = x.arm === 1 ? 'start' : x.arm === 2 ? 'stop' : null; vo.thrArmed = x.thr;
+    vo.envOn = x.env; vo.env = Math.max(0, x.envLvl); vo.micro = x.micro; vo.stut = x.stut; vo.stutE = x.stut; vo.div = x.div;   // stutE: lets E key-up reach the plugin
+    vo.hr = [x.hl, x.hrr]; vo.phase = x.phase; vo.rate = x.rate; vo.outPk = x.vo;
+    if (!vo.dragging) { vo.params.loopS = x.ls; vo.params.loopE = x.le; vo.loop = x.eloop; vo.home = x.home; vo.loopBars = x.loopBars; vo.homeBars = x.homeBars; }
+    PARAMS.forEach((p, i) => { vo.params[p.id] = x.params[i];
+      const sl = document.getElementById(`s${v}-${p.id}`);
+      if (sl && document.activeElement !== sl && +sl.value !== x.params[i]) { sl.value = x.params[i]; document.getElementById(`o${v}-${p.id}`).textContent = p.fmt(x.params[i]); } });
+    vo.gs.rec = x.grec; vo.gs.play = x.gplay; vo.gs.quant = x.gq; vo.gs.lenT = x.glenT; vo.gs.len = x.glen;
+    if (vo.gs.ev.length !== x.gn) vo.gs.ev = new Array(x.gn).fill({});
+    vo.queue = [...x.queued].map(k => ({ k }));
+    x.flash.forEach((f, i) => { if (lastFl[v][i] !== undefined && f !== lastFl[v][i]) vo.flash[i] = 1; lastFl[v][i] = f; });
+    vo.armed = x.armed; vo.pressure = x.pressure;
+    vo.seq = x.seq ? { pending: x.seqPending, i: x.seqI, steps: Array.from({ length: Math.max(1, x.seqN) }, () => ({ type: STEP_KEY[x.seqStep] || 'rate' })) } : null;
+    const c = ckState(vo), k = x.ck;
+    c.nv = k.nv; c.dot = k.dot; c.tri = k.tri; c.half = k.half; c.pitchOn = k.pitch; c.pair = k.pair; c.pv = [k.pvL, k.pvR]; c.glide = k.glide;
+    c.shuffle = k.shuffle; c.roll = k.roll ? {} : null; c.freezeOn = k.freeze; c.combo = k.combo; c.qi = k.qi;
+    CLOCK_COMMANDS.forEach((cc, i) => { c.held[cc.k] = k.held[i]; if (lastCkFl[v][i] !== undefined && k.flash[i] !== lastCkFl[v][i]) c.flash[i] = 1; lastCkFl[v][i] = k.flash[i]; });
+    c.q = [...x.ckQueued].map(kk => ({ k: kk }));
+    refreshUI(vo);
+  });
+  const d = s.dly, D = S.dly;
+  D.div = d.div; D.fb = d.fb; D.link = d.link; D.flt = d.flt; D.sends = d.sends; D.glide = d.glide; D.cur = d.cur; D.free = d.free; D.ft = d.ft; D.fbHeld = d.fbHeld;
+  D.pend = (d.pend[0] >= 0 || d.pend[1] >= 0 || d.pendSnap >= 0) ? { div: d.pend.map(x => x >= 0 ? x : undefined), snap: d.pendSnap >= 0 ? d.pendSnap : undefined } : null;
+  D.snaps = d.snaps.map(u => u ? {} : null);
+  D.gs.rec = d.grec; D.gs.play = d.gplay; if (D.gs.ev.length !== d.gn) D.gs.ev = new Array(d.gn).fill({});
+  const o = d.o; D.o.sp = [o.sp, o.sp]; D.o.raw = [o.raw, o.raw]; D.o.flip = [o.flip, o.flip]; D.o.mul = [o.mul, o.mul]; D.o.lock = o.lock; D.o.slew = o.slew;
+  D.o.notes = o.notes; D.o.learn = o.learn ? 0 : -1; D.o.map = o.map >= 0 ? [{ cc: o.map }] : [];
+}
+if (BE) BE.addEventListener('status', onStatus);
+
+// playground: levels and flashes come from the plugin
+drawPlayground = () => {
+  if (!pgState) return;
+  for (let c = 0; c < 64; c++) {
+    const el = document.getElementById('pgc' + c), lv = pgState.lv[c], f = pgState.fl[c];
+    el.style.background = lv !== 0 ? `rgba(27,27,27,${(0.25 + 0.65 * (lv < 0 ? 1 : lv)).toFixed(2)})` : f > 0 ? `rgba(224,62,45,${(0.2 + 0.6 * f).toFixed(2)})` : '';
+    el.classList.toggle('latched', lv < 0);
+  }
+  for (const vo of V) {
+    document.getElementById('arm' + vo.v).classList.toggle('on', vo.armed);
+    PRESSURE.forEach((_, i) => document.getElementById(`pr${vo.v}-${i}`).classList.toggle('on', i <= vo.pressure));
+  }
+};
+// clock readout: Ableton's transport (the plugin reads it directly)
+const __draw = draw;
+draw = now => {
+  __draw(now);
+  const cs = document.getElementById('clock-status'), bar = Math.floor((S.ppq || 0) / 4) + 1, beat = Math.floor((((S.ppq || 0) % 4) + 4) % 4) + 1;
+  cs.textContent = (S.clockRunning ? '▶ ' : '■ ') + (S.bpm ? S.bpm.toFixed(1) + ' BPM' : '…') + (S.clockRunning ? `  ${bar}.${beat}` : '');
+  cs.classList.toggle('live', S.clockRunning); cs.title = "Ableton's transport, read by the plugin";
+};

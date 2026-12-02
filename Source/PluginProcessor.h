@@ -32,11 +32,13 @@ enum CmdType {
     C_DLY_FREE /* a */, C_DLY_FT /* h, a = seconds */, C_SNAP_DOWN /* a = slot */, C_SNAP_UP /* a */, C_DLY_GREC, C_DLY_GPLAY,
     C_OT_SPEED /* a = semitones (free) */, C_OT_SEMI /* a */, C_OT_NOTE /* a = 0..11 */, C_OT_FLIP, C_OT_MUL /* a = factor */,
     C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */,
-    C_GRID_KEY         /* a = x, b = y, voice = down */ };
+    C_GRID_KEY,        /* a = x, b = y, voice = down */
+    C_CLR_NOW, C_DLY_GREC_RAW };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
     bool playing, rec, envOn, thrArmed, micro, stut, gRec, gPlay, gQuant, armed, seqActive; int recArm, div, bpos, gN, gLenT, pressure, seqCell, seqStep; double gLen;
+    double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
 };
@@ -70,7 +72,9 @@ public:
     UiState readUi();                            // from the UI thread (resets the meter peaks)
     UiState peekUi();
     juce::String cellsJson();
-    double headPos(int v, int h) const { return voices[v] ? voices[v]->headPos(h) : 0; }   // tests                    // the playground's step names per cell (fixed per session)
+    double headPos(int v, int h) const { return voices[v] ? voices[v]->headPos(h) : 0; }   // tests
+    // waveform overview for the UI: 2048 bins per head (max of 4), 16-bit, base64; empty if unchanged since `ver`
+    juce::String overviewB64(int v, uint32_t& ver);                    // the playground's step names per cell (fixed per session)
     static constexpr int kStateVersion = 1;
 
 private:

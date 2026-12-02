@@ -10,7 +10,7 @@ public:
     void paint(juce::Graphics&) override;
 private:
     void timerCallback() override;
-    BarometerProcessor& proc; int cellsTick = 0;
+    BarometerProcessor& proc; int cellsTick = 0; uint32_t ovSent[bxl::NV] = { ~0u, ~0u, ~0u, ~0u }; int ovTick = 0;
 #if BXL_WEB_UI
     std::unique_ptr<juce::WebBrowserComponent> web;
     std::optional<juce::WebBrowserComponent::Resource> getResource(const juce::String& url);

@@ -62,8 +62,17 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Test: fake serialosc (tests/fake_serialosc.py) → discovery, key press, LED map verified.
 - Note: the browser version needs serialosc stopped again (`brew services stop serialosc`).
 
+## Session 7 — 2026-12-02 ✔
+- The plugin window is now the browser version's own interface, built by `tools/make_ui.py` from barometer-xl.html:
+  engine / overlay / MIDI-clock / input / click / grid-connect removed, the browser's timers blocked, and
+  `tools/bridge.js` appended: every action → plugin command (numbers taken from the C++ enum at build time), plugin
+  status (30 Hz) → the page's own V / S / PG / S.dly objects, so all drawing code runs unchanged (lanes, reels, dot
+  waveforms, keys, CLOCK keys, playground, delay panel). Waveforms: 2048-bin 16-bit overviews, base64, sent on change.
+- Page is pure ASCII (non-ASCII escaped per context): hosts' web views can't garble ▾ – … ■.
+- To re-port a future browser-UI change: `python3 tools/make_ui.py /path/to/barometer-xl.html`.
+- Checked: Chrome with a fake backend (all modes + delay, 9 action types) and the real JUCE standalone in WebKitGTK.
+
 ## Next
-- Session 7: full HTML interface wired to the processor (state mirror), waveforms/reels.
 - Session 8: state save/restore of everything (tapes optional), polish, Ableton testing fixes.
 
 ## Decisions (Tommy, 2026-12-02)
