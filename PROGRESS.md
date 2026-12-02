@@ -81,9 +81,13 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   thread (falls back to a direct copy when the host isn't running audio).
 - Smoke test: save → load into a new instance compares everything (all pass).
 
-## Decided, not built yet (Tommy, 2026-12-02)
-- Save the tapes inside the Ableton set: only the recorded part of each lane, 24-bit FLAC (JUCE FlacAudioFormat),
-  base64 in the state, loaded back into the tapes on open. Start this when Tommy says go.
+## Session 9 — tapes saved inside the set (2026-12-02)
+- Each lane's tape is saved with the Ableton set: only the recorded part (plus the few samples that wrap to the
+  end of the buffer), 24-bit FLAC, base64 children "tape" in the state ValueTree. Empty lanes save nothing.
+- Encoded/decoded on the message thread, never the audio thread. Filled into the tapes right away, or in
+  prepareToPlay if the set is loaded before audio starts. Resampled (Lagrange) if the set was saved at another rate.
+- Lanes come back stopped with their tape; PLAY plays it. Waveform and SIEVE features are rebuilt on load.
+- Smoke: 67 checks pass (tapes restored within 1.2e-7, load before prepareToPlay at 44.1 kHz, restored lane plays).
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).

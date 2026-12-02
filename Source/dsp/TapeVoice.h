@@ -29,6 +29,8 @@ struct Head {
     std::vector<float> ring;                              // last ≈85 ms of (pre-filtered) input
     double ps = 1, psT = 1, psMix = 0, psD = 0, psWin = PS_WIN;
     double mS = 0, mE = 0;                                // micro loop
+    int hiWater = 0;                                      // highest tape index written + 1 (inside the 64 s area)
+    int tailLo = 1 << 30;                                 // lowest index written past the 64 s area (writes that wrap just before 0)
     explicit Head(int size) : buf(size, 0.f), mask(size - 1), ov(BINS, 0.f), fE(size >> 8, 0.f), fB(size >> 8, 0.f), ring(4096, 0.f) {
         subs[0].state = 2; subs[0].fade = 1;
     }
@@ -84,6 +86,11 @@ public:
     std::function<void(double)> onThrHit;
     const std::vector<float>& overview(int h) const { return heads[h].ov; }
     double headPos(int h) const { return heads[h].subs[heads[h].act].phase / sr; }   // exact, seconds (tests / UI)
+    // saving the tapes with the set: how far each head has written (samples), raw tape access, rebuild after loading
+    int written() const { return std::max(heads[0].hiWater, heads[1].hiWater); }
+    int tailLen() const { const int lo = std::min(heads[0].tailLo, heads[1].tailLo); return lo < (int)heads[0].buf.size() ? (int)heads[0].buf.size() - lo : 0; }   // samples at the end of the buffer
+    std::vector<float>& tape(int h) { return heads[h].buf; }
+    void loaded(int len, int tail = 0);                           // after filling the tapes from a saved set: overview + SIEVE features
 
     double sr;
 private:

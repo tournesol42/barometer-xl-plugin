@@ -3,6 +3,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/TapeVoice.h"
 #include "dsp/DelayEngine.h"
 #include "ctl/Controller.h"
@@ -34,7 +35,8 @@ enum CmdType {
     C_OT_SPEED /* a = semitones (free) */, C_OT_SEMI /* a */, C_OT_NOTE /* a = 0..11 */, C_OT_FLIP, C_OT_MUL /* a = factor */,
     C_OT_LOCK /* a */, C_OT_SLEW /* a */, C_OT_LEARN, C_OT_MAP /* a = ch*128+cc */,
     C_GRID_KEY,        /* a = x, b = y, voice = down */
-    C_CLR_NOW, C_DLY_GREC_RAW };
+    C_CLR_NOW, C_DLY_GREC_RAW,
+    C_TAPE_LOADED      /* voice: its tape was filled from the saved set */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -94,6 +96,13 @@ private:
     std::atomic<bool> saveReq{ false }, saveReady{ false }; juce::var savedState;
     juce::SpinLock loadLock; juce::var pendingLoad; std::atomic<bool> hasPendingLoad{ false };
     std::atomic<int> blocksSeen{ 0 };
+    // tapes saved with the set (24-bit FLAC, only the written part); decoded off the audio thread, kept until the engine exists
+    struct PendingTape { juce::AudioBuffer<float> audio, tail; double sr = 0; };
+    std::array<std::unique_ptr<PendingTape>, bxl::NV> pendingTapes;
+    void applyPendingTapes();
+public:
+    const std::vector<float>* tapeData(int v, int h) { return voices[v] ? &voices[v]->tape(h) : nullptr; }   // tests
+private:
     // MIDI CC from any of the Mac's MIDI inputs (as in the browser version) → lock-free queue → audio thread
     void timerCallback() override;                 // (message thread) open newly connected MIDI inputs
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;

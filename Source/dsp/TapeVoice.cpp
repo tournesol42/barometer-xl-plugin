@@ -139,6 +139,17 @@ void TapeVoice::clear() {
     for (auto& hd : heads) {
         std::fill(hd.buf.begin(), hd.buf.end(), 0.f); std::fill(hd.ov.begin(), hd.ov.end(), 0.f); hd.lastBin = -1;
         std::fill(hd.fE.begin(), hd.fE.end(), 0.f); std::fill(hd.fB.begin(), hd.fB.end(), 0.f); hd.lastFB = -1;
+        hd.hiWater = 0; hd.tailLo = 1 << 30;
+    }
+    ovDirty = true;
+}
+void TapeVoice::loaded(int len, int tail) {
+    len = std::max(0, std::min(len, (int)maxLoop));
+    for (auto& hd : heads) {
+        hd.hiWater = len; hd.tailLo = tail > 0 ? (int)hd.buf.size() - tail : 1 << 30;
+        for (int b = 0; b < BINS; b++) recomputeBin(hd, b);
+        for (int blk = 0; blk <= len >> 8 && blk < (int)hd.fE.size(); blk++) computeFeat(hd, blk);
+        hd.lastBin = -1; hd.lastFB = -1;
     }
     ovDirty = true;
 }
@@ -196,12 +207,13 @@ void TapeVoice::writeSpan(Head& hd, Sub& s, double preF, double recF) {
         const float v = (float)softclip(b[idx] * preF + y * recF);
         b[idx] = v;
         if (idx < maxLoop) {
+            if (idx >= hd.hiWater) hd.hiWater = idx + 1;
             const int bin = (int)(idx / binSize);
             if (bin != hd.lastBin) { recomputeBin(hd, hd.lastBin); hd.lastBin = bin; ovDirty = true; }
             const int fb = idx >> 8;
             if (fb != hd.lastFB) { computeFeat(hd, hd.lastFB); hd.lastFB = fb; }
             const float a = v < 0 ? -v : v; if (a > hd.ov[bin]) { hd.ov[bin] = a; ovDirty = true; }
-        }
+        } else if (idx < hd.tailLo) hd.tailLo = idx;
     }
 }
 
@@ -377,7 +389,8 @@ void TapeVoice::thrStart(bool hasPos, double pos) {
             const double w = std::min(1.0, u / FADE);
             const int idx = (int)(tp & m); const double pre = preLevel;
             b[idx] = (float)softclip(b[idx] * (1 - w + w * pre) + y * w);
-            if (idx < maxLoop) { const int bin = (int)(idx / binSize); const float av = std::fabs(b[idx]); if (av > hd.ov[bin]) hd.ov[bin] = av; }
+            if (idx < maxLoop) { if (idx >= hd.hiWater) hd.hiWater = idx + 1; const int bin = (int)(idx / binSize); const float av = std::fabs(b[idx]); if (av > hd.ov[bin]) hd.ov[bin] = av; }
+            else if (idx < hd.tailLo) hd.tailLo = idx;
         }
         const int nb = (m + 1) >> 8;
         for (long long blk = ((long long)std::min(P0, now) >> 8) - 1; blk <= ((long long)std::max(P0, now) >> 8) + 1; blk++) computeFeat(hd, (int)(blk & (nb - 1)));

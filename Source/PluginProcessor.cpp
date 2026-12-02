@@ -52,6 +52,7 @@ void BarometerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         for (int v = 0; v < NVX; v++) voices[v]->onThrHit = [this, v](double pre) { ctl->onThrHit(v, pre); };
         lastTick = INT32_MIN;
     }
+    applyPendingTapes();
     maxBlock = samplesPerBlock;
     inBuf.setSize(2, samplesPerBlock); vbuf.setSize(2, samplesPerBlock); sendBuf.setSize(2, samplesPerBlock); dlyOut.setSize(2, samplesPerBlock);
 }
@@ -109,6 +110,7 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_OT_SLEW: C.otSetSlew(c.a); break;
         case C_OT_LEARN: C.otLearn(0); break;
         case C_CLR_NOW: C.clearTape(v); break;
+        case C_TAPE_LOADED: C.vc[v].tapeEmpty = false; break;
         case C_DLY_GREC_RAW: C.dlyGRec(); break;
         case C_GRID_KEY: C.gridKey((int)c.a, (int)c.b, c.voice != 0); break;
         case C_OT_MAP: { const int m = (int)c.a; C.dly.o.hasMap = m >= 0; C.dly.o.mapCh = m / 128; C.dly.o.mapCc = m % 128; break; }
@@ -253,26 +255,81 @@ juce::String BarometerProcessor::cellsJson() {
     return juce::JSON::toString(cells, true);
 }
 
-// State: everything but the tapes, as JSON inside a versioned ValueTree (sets from older builds still open)
+// State: control state as JSON + each lane's tape (the written part, 24-bit FLAC, base64), in a versioned ValueTree
 void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
     juce::var st;
     if (ctl) {
         const int seen = blocksSeen.load();
-        saveReady = false; saveReq = true;                       // the audio thread copies the state between two blocks
+        saveReady = false; saveReq = true;                       // the audio thread copies the control state between two blocks
         for (int i = 0; i < 60 && !saveReady; i++) { juce::Thread::sleep(5); if (i == 10 && blocksSeen.load() == seen) break; }   // audio not running → copy here
         if (saveReady) st = savedState;
         else { saveReq = false; st = bxlstate::capture(*ctl, monOn, monLvl); }
     }
     juce::ValueTree t("BarometerXL"); t.setProperty("version", kStateVersion, nullptr);
     if (!st.isVoid()) t.setProperty("json", juce::JSON::toString(st, true), nullptr);
+    // tapes: encoded here (message thread), never on the audio thread
+    if (ctl) for (int v = 0; v < NVX; v++) {
+        if (!voices[v] || ctl->vc[v].tapeEmpty) continue;
+        const int len = voices[v]->written(); if (len <= 0) continue;
+        auto enc = [&](int start, int n) { juce::MemoryBlock mb; juce::FlacAudioFormat fmt;
+            std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(new juce::MemoryOutputStream(mb, false), sr, 2, 24, {}, 0));
+            if (!w) return juce::String();
+            const float* ch[2] = { voices[v]->tape(0).data() + start, voices[v]->tape(1).data() + start };
+            w->writeFromFloatArrays(ch, 2, n); w.reset(); return mb.toBase64Encoding(); };
+        juce::ValueTree tp("tape"); tp.setProperty("lane", v, nullptr); tp.setProperty("sr", sr, nullptr); tp.setProperty("len", len, nullptr);
+        tp.setProperty("flac", enc(0, len), nullptr);
+        if (const int tl = voices[v]->tailLen(); tl > 0 && tl < (int)(2 * sr)) { tp.setProperty("tail", enc((int)voices[v]->tape(0).size() - tl, tl), nullptr); }
+        t.appendChild(tp, nullptr);
+    }
     juce::MemoryOutputStream os(dest, false); t.writeToStream(os);
 }
 void BarometerProcessor::setStateInformation(const void* data, int size) {
     const auto t = juce::ValueTree::readFromData(data, (size_t)size);
-    if (!t.isValid() || !t.hasProperty("json")) return;
-    const auto st = juce::JSON::parse(t["json"].toString());
-    { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
-    hasPendingLoad = true;                                       // applied at the start of the next audio block
+    if (!t.isValid()) return;
+    if (t.hasProperty("json")) {
+        const auto st = juce::JSON::parse(t["json"].toString());
+        { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
+        hasPendingLoad = true;                                   // control state: applied at the start of the next audio block
+    }
+    for (int i = 0; i < t.getNumChildren(); i++) {               // tapes: decoded now (message thread)
+        const auto tp = t.getChild(i); if (!tp.hasType("tape")) continue;
+        const int v = tp["lane"]; if (v < 0 || v >= NVX) continue;
+        auto dec = [](const juce::String& b64, juce::AudioBuffer<float>& out) {
+            juce::MemoryBlock mb; if (b64.isEmpty() || !mb.fromBase64Encoding(b64)) return false;
+            juce::FlacAudioFormat fmt;
+            std::unique_ptr<juce::AudioFormatReader> r(fmt.createReaderFor(new juce::MemoryInputStream(mb, false), true));
+            if (!r || r->lengthInSamples <= 0) return false;
+            out.setSize(2, (int)r->lengthInSamples);
+            r->read(&out, 0, (int)r->lengthInSamples, 0, true, r->numChannels > 1);
+            if (r->numChannels == 1) out.copyFrom(1, 0, out, 0, 0, out.getNumSamples());
+            return true; };
+        auto pt = std::make_unique<PendingTape>(); pt->sr = (double)tp["sr"];
+        if (!dec(tp["flac"].toString(), pt->audio)) continue;
+        dec(tp["tail"].toString(), pt->tail);
+        pendingTapes[(size_t)v] = std::move(pt);
+    }
+    if (delay) applyPendingTapes();                              // engine exists: fill the tapes now (else in prepareToPlay)
+}
+// Fill the tapes (lanes are stopped after a load). Resamples if the set was saved at another sample rate.
+void BarometerProcessor::applyPendingTapes() {
+    for (int v = 0; v < NVX; v++) {
+        auto& pt = pendingTapes[(size_t)v]; if (!pt || !voices[v]) continue;
+        auto& vo = *voices[v]; vo.clear();
+        const double ratio = pt->sr > 0 ? pt->sr / sr : 1.0;
+        const int cap = (int)std::min<size_t>(vo.tape(0).size(), (size_t)(64 * sr));
+        auto conv = [&](const juce::AudioBuffer<float>& src, int h, float* dst, int n) {
+            if (std::abs(ratio - 1.0) < 1e-9) std::memcpy(dst, src.getReadPointer(h), sizeof(float) * (size_t)n);
+            else { juce::LagrangeInterpolator li; li.process(ratio, src.getReadPointer(h), dst, n); } };
+        const int outLen = std::min(cap, (int)std::floor(pt->audio.getNumSamples() / ratio));
+        const int tail = std::min((int)(2 * sr), (int)std::floor(pt->tail.getNumSamples() / ratio));
+        for (int h = 0; h < 2; h++) {
+            conv(pt->audio, h, vo.tape(h).data(), outLen);
+            if (tail > 0) conv(pt->tail, h, vo.tape(h).data() + vo.tape(h).size() - (size_t)tail, tail);
+        }
+        vo.loaded(outLen, tail);
+        pt.reset();
+        push({ v, C_TAPE_LOADED });
+    }
 }
 
 #ifndef BXL_NO_EDITOR

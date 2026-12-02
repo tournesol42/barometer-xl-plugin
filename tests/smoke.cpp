@@ -195,7 +195,32 @@ int main() {
   eq(b.dly.gs.nev == a.dly.gs.nev, "delay gesture");
   eq(q.cellsJson() == cellsA, "playground cells (seed)");
   check(same, "save → load into a new instance: everything restored");
-  check(!b.v[0].playing && !b.v[1].playing, "lanes come back stopped (tapes are not saved)");
+  check(!b.v[0].playing && !b.v[1].playing, "lanes come back stopped");
+  // tapes: saved as 24-bit FLAC, written part only
+  int nTapes = 0; double worst = 0; bool lenOk = true;
+  for (int v = 0; v < 4; v++) {
+    const auto* pa = p.tapeData(v, 0); const auto* qa = q.tapeData(v, 0);
+    const auto* pb = p.tapeData(v, 1); const auto* qb = q.tapeData(v, 1);
+    float pk = 0; for (float x : *pa) pk = std::max(pk, std::abs(x));
+    if (pk < 1e-4) { float qk = 0; for (float x : *qa) qk = std::max(qk, std::abs(x)); if (qk > 0) lenOk = false; continue; }
+    nTapes++;
+    for (size_t i = 0; i < pa->size(); i++) worst = std::max(worst, (double)std::max(std::abs((*pa)[i] - (*qa)[i]), std::abs((*pb)[i] - (*qb)[i])));
+  }
+  std::printf("      tapes restored: %d, worst sample error %.2e\n", nTapes, worst);
+  check(nTapes >= 2 && worst < 1e-6 && lenOk, "tapes restored sample-exact (24-bit)");
+  { juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); for (int i = 0; i < 20; i++) { b2.clear(); q.processBlock(b2, m2); } }
+  check(q.readUi().v[1].tapePk > 0.05, "restored lane shows its tape level");
+  { q.push({ 0, C_MODE, 0, 0 }); q.push({ 0, C_MON, 0, 0 }); q.push({ 1, C_PLAY_TOGGLE, 0, 0 }); juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); float pk = 0;
+    for (int i = 0; i < 100; i++) { b2.clear(); q.processBlock(b2, m2); pk = std::max(pk, b2.getMagnitude(0, B)); }
+    check(q.readUi().v[1].playing && pk > 0.05, "restored lane plays its tape"); }
+  { BarometerProcessor r; r.setStateInformation(mb.getData(), (int)mb.getSize());          // load before the host starts audio, at 44.1 kHz
+    r.setPlayHead(&head); r.setPlayConfigDetails(2, 2, 44100, B); r.prepareToPlay(44100, B);
+    juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); for (int i = 0; i < 20; i++) { b2.clear(); r.processBlock(b2, m2); }
+    float pk = 0; for (float x : *r.tapeData(1, 0)) pk = std::max(pk, std::abs(x));
+    check(pk > 0.05 && r.readUi().v[1].tapePk > 0.05, "tape loaded before prepareToPlay, at another sample rate (resampled)");
+  }
+  { BarometerProcessor e; e.setPlayConfigDetails(2, 2, sr, B); e.prepareToPlay(sr, B); juce::MemoryBlock m0; e.getStateInformation(m0);
+    std::printf("      empty set state: %d bytes\n", (int)m0.getSize()); }
   cmd(0, C_MODE, 0); run(0.05);
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 
