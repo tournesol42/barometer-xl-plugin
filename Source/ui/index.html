@@ -31,6 +31,7 @@
   .lane.open .params { display:grid; }
   .pp { display:flex; align-items:center; gap:5px; font-size:8.5px; } .pp span:first-child { width:60px; color:var(--faint); letter-spacing:1px; } .pp b { font-family:Menlo,monospace; font-weight:400; font-size:9px; width:46px; color:var(--ink); }
   .keys-help { font-size:9px; color:var(--soft); letter-spacing:.5px; }
+  .ckrow { display:none !important; } body.clock .ckrow { display:flex !important; } body.clock .taperow { display:none !important; }
   #stoch { display:none; } body.stoch #stoch { display:flex; gap:18px; align-items:flex-start; }
   .pgrid { display:grid; grid-template-columns:repeat(8, 30px); grid-template-rows:repeat(8, 30px); gap:4px; }
   .pgc { border-radius:6px; background:linear-gradient(160deg,#f8f8f7,#e3e3e1); box-shadow:0 2px 4px rgba(0,0,0,.14), inset 0 1px 0 #fff; cursor:pointer; }
@@ -41,15 +42,15 @@
   .pgv .busy { font-family:Menlo,monospace; font-size:9.5px; color:var(--red); width:150px; }
 </style></head>
 <body><div class="wrap">
-  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 3 TEST PAGE — lanes, commands, QUANT on Ableton's clock, gestures, STOCHASTIC playground.</span>
+  <h1>BAROMETER XL</h1> <span class="sub">PLUGIN · SESSION 4 TEST PAGE — TAPE, STOCHASTIC and CLOCK modes on Ableton's clock.</span>
   <div class="card">
     <div class="row"><span class="dlab">HOST</span><span class="mono" id="host" style="width:300px">—</span>
- <div class="b" id="mode" title="TAPE / STOCHASTIC (CLOCK comes in session 4)">TAPE</div>
+ <div class="b" id="mode" title="TAPE → STOCHASTIC → CLOCK">TAPE</div>
       <div class="b" id="quant" title="FREE: actions fire at once. QUANT: actions and gestures snap to each lane's DIV, REC punches in/out on bar lines, Ableton play/stop starts/stops the lanes">FREE</div>
       <span class="sep"></span><span class="dlab">IN</span><div class="meter"><i id="mi"></i></div><span class="mono" id="mid" style="width:64px;white-space:nowrap">−∞</span>
       <span class="dlab">OUT</span><div class="meter"><i id="mo"></i></div><span class="mono" id="mod" style="width:64px;white-space:nowrap">−∞</span>
       <div class="b on" id="mon">MONITOR</div><input type="range" id="monl" min="0" max="1" step="0.01" value="0.8"></div>
-    <div class="row keys-help">Keyboard (selected lane, ↑ ↓ to select): F R + − ! $ 1 P L M · S and E held · space = PLAY · enter = REC. REC held 2 s = threshold rec · CLR held 1 s = clear. Click a lane name twice to show its parameters.</div>
+    <div class="row keys-help">Keyboard (selected lane, ↑ ↓ to select): F R + − ! $ 1 P L M · S and E held · CLOCK: 1 J B S E H I T V O X Z G (B S E O Z J I held) · space = PLAY · enter = REC. REC held 2 s = threshold rec · CLR held 1 s = clear. Click a lane name twice to show its parameters.</div>
   </div>
   <div class="card" id="stoch" style="justify-content:flex-start">
     <div><div class="row"><span class="dlab">PLAYGROUND</span><span class="pgaxis">← predictable · unpredictable →</span></div>
@@ -69,8 +70,12 @@
 <script>
 const be = window.__JUCE__ && window.__JUCE__.backend;
 const send = (t, v, a = 0, b = 0) => { if (be) be.emitEvent('cmd', { t, v, a, b }); };
-const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20, MODE: 21, PG: 22, ARM: 23, PRESSURE: 24 };
+const C = { ACTION: 1, RATEKEY: 2, PLAY: 3, REC_DOWN: 4, REC_UP: 5, CLR_DOWN: 6, CLR_UP: 7, ENV: 8, GREC: 9, GPLAY: 10, DIV: 11, PARAM: 12, SETLOOP: 13, QUANT: 14, SEND: 15, MON: 16, DLY_TIME: 17, DLY_FB: 18, DLY_ENGINE: 19, DLY_OTIS_RATE: 20, MODE: 21, PG: 22, ARM: 23, PRESSURE: 24, CK_KEY: 25, CK_NOTE: 26 };
 const COMMANDS = [['F', 'FWD 1X'], ['R', 'REV 1X'], ['+', 'RATE UP'], ['-', 'RATE DN'], ['!', 'RND RATE'], ['$', 'RND L=R'], ['1', 'TO START'], ['P', 'RND POS'], ['L', 'RND LOOP'], ['M', 'MICRO'], ['S', 'STUTTER'], ['E', 'STUT ENV']];
+const CK = [['1', 'RESYNC'], ['J', 'JUMP'], ['B', 'BEAT RPT (hold)'], ['S', 'STUTTER (hold)'], ['E', 'STUT ENV (hold, with S or B)'], ['H', 'HALF/DBL'], ['I', 'PITCH L/R (J+I held = combo)'],
+  ['T', 'ROTATE'], ['V', 'REV NOTE'], ['O', 'LOOP ROLL (hold)'], ['X', 'SHUFFLE'], ['Z', 'FREEZE (hold)'], ['G', 'GLIDE']];
+const CK_HOLD = 'BSEOZJI', NOTES = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 BAR', 'DOT', 'TRI'], CKQ = ['OFF', '1/32', '1/16', '1/8', '1/4', '1/2', '1 BAR'];
+const PAIRS = [[0, 7], [0, -5], [-12, 12], [0, 12], [-12, 0], [7, -5], [-5, 7], [0, -12], [12, 7], [-7, 0], [5, 0], [0, 5], [-12, -5], [7, 12], [-24, 0], [0, -24], [-24, 7], [-24, -12]];
 const RATES = [-2, -1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1, 2], RL = ['-2', '-1', '-.5', '-.25', '-.125', '.125', '.25', '.5', '1', '2'];
 const DIVN = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 BAR'];
 const fmtSec = t => t < 1 ? Math.round(t * 1000) + 'ms' : t.toFixed(2) + 's', fmtHz = hz => hz >= 1000 ? (hz / 1000).toFixed(1) + 'k' : Math.round(hz) + '';
@@ -80,7 +85,7 @@ const PARAMS = [
   ['FILTER', 0, 1, 0.001, v => fmtHz(20 * Math.pow(1000, v))], ['PAN L', -1, 1, 0.01, v => v.toFixed(2)], ['PAN R', -1, 1, 0.01, v => v.toFixed(2)],
   ['QUALITY', 0, 1, 0.01, qn], ['RATE SLEW', 0, 2, 0.01, v => v.toFixed(2) + 's'], ['FADE', 0, 1, 0.005, v => v.toFixed(2) + 's'],
   ['ENV THR', -60, 0, 0.5, v => v.toFixed(0) + 'dB'], ['ENV ATK', 0, 1, 0.001, v => fmtSec(0.001 * Math.pow(2000, v))], ['ENV REL', 0, 1, 0.001, v => fmtSec(0.01 * Math.pow(1000, v))]];
-let SEL = 0; const lastFlash = [[], [], [], []], flashT = [[], [], [], []];
+let SEL = 0; const lastFlash = [[], [], [], []], flashT = [[], [], [], []], lastCk = [[], [], [], []], ckT = [[], [], [], []];
 const el = h => { const d = document.createElement('div'); d.innerHTML = h.trim(); return d.firstChild; };
 const hold = (b, down, up) => { b.onpointerdown = e => { b.setPointerCapture(e.pointerId); down(); }; b.onpointerup = up; b.onpointercancel = up; };
 for (let v = 0; v < 4; v++) {
@@ -93,8 +98,10 @@ for (let v = 0; v < 4; v++) {
       <span class="dlab">LOOP</span>${[1, 2, 4, 8].map(x => `<div class="b" data-len="${x}">${x}s</div>`).join('')}
       <span class="dlab">SEND</span><input type="range" min="0" max="1" step="0.01" value="0" data-k="send">
       <div class="bar"><i></i></div><span class="mono" data-k="diag" style="white-space:nowrap"></span></div>
-    <div class="row" style="padding-left:62px">${COMMANDS.map(([k, d], i) => `<div class="b" data-cmd="${i}" title="${d}">${k === '-' ? '−' : k}</div>`).join('')}<span class="sep"></span>
+    <div class="row taperow" style="padding-left:62px">${COMMANDS.map(([k, d], i) => `<div class="b" data-cmd="${i}" title="${d}">${k === '-' ? '−' : k}</div>`).join('')}<span class="sep"></span>
       <span class="dlab">RATE</span>${RL.map((r, i) => `<div class="b" data-rate="${i}">${r}<span class="m"><i></i><i></i></span></div>`).join('')}</div>
+    <div class="row ckrow" style="padding-left:62px">${CK.map(([k, d], i) => `<div class="b" data-ck="${i}" title="${d}">${k}</div>`).join('')}<span class="sep"></span>
+      <span class="dlab">NOTE</span>${NOTES.map((n, i) => `<div class="b" data-nv="${i}">${n}</div>`).join('')}<span class="mono" data-k="ckinfo" style="white-space:nowrap;margin-left:6px"></span></div>
     <div class="params">${PARAMS.map(([n, mn, mx, st], i) => `<div class="pp"><span>${n}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-p="${i}"><b data-pv="${i}"></b></div>`).join('')}</div>
   </div>`);
   const q = s => L.querySelector(s);
@@ -113,6 +120,10 @@ for (let v = 0; v < 4; v++) {
     if (k === 'S' || k === 'E') hold(b, () => send(C.ACTION, v, k.charCodeAt(0), 0), () => send(C.ACTION, v, k.charCodeAt(0), 1));
     else b.onpointerdown = () => send(C.ACTION, v, k.charCodeAt(0), 0); });
   L.querySelectorAll('[data-rate]').forEach(b => b.onpointerdown = () => send(C.RATEKEY, v, +b.dataset.rate));
+  L.querySelectorAll('[data-ck]').forEach(b => { const k = CK[+b.dataset.ck][0], code = k.charCodeAt(0);
+    if (CK_HOLD.includes(k)) hold(b, () => send(C.CK_KEY, v, code, 1), () => send(C.CK_KEY, v, code, 0));
+    else b.onpointerdown = () => send(C.CK_KEY, v, code, 1); });
+  L.querySelectorAll('[data-nv]').forEach(b => b.onpointerdown = () => send(C.CK_NOTE, v, +b.dataset.nv));
   L.querySelectorAll('[data-p]').forEach(sl => { sl.oninput = () => { send(C.PARAM, v, +sl.dataset.p, +sl.value); L.querySelector(`[data-pv="${sl.dataset.p}"]`).textContent = PARAMS[+sl.dataset.p][4](+sl.value); }; });
   document.getElementById('lanes').appendChild(L);
 }
@@ -128,7 +139,7 @@ for (let v = 0; v < 4; v++) {
   document.getElementById('pgv').appendChild(r);
 }
 let mode = 0;
-document.getElementById('mode').onpointerdown = () => send(C.MODE, 0, mode === 1 ? 0 : 1);
+document.getElementById('mode').onpointerdown = () => send(C.MODE, 0, (mode + 1) % 3);   // TAPE → STOCHASTIC → CLOCK
 function selectLane(v) { SEL = v; document.querySelectorAll('.lane').forEach((l, i) => l.classList.toggle('sel', i === v)); }
 selectLane(0);
 // keyboard → selected lane (same keys as the browser version)
@@ -136,13 +147,16 @@ const KEYS = 'FR+-!$1PLMSE';
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.repeat) return;
   let k = e.key.toUpperCase(); if (k === '=') k = '+';
-  if (KEYS.includes(k)) { send(C.ACTION, SEL, k.charCodeAt(0), 0); e.preventDefault(); }
+  if (mode === 2 && CK.some(c => c[0] === k)) { send(C.CK_KEY, SEL, k.charCodeAt(0), 1); e.preventDefault(); }
+  else if (KEYS.includes(k)) { send(C.ACTION, SEL, k.charCodeAt(0), 0); e.preventDefault(); }
   else if (e.key === ' ') { send(C.PLAY, SEL); e.preventDefault(); }
   else if (e.key === 'Enter') { send(C.REC_DOWN, SEL); send(C.REC_UP, SEL); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { selectLane((SEL + 3) % 4); e.preventDefault(); }
   else if (e.key === 'ArrowDown') { selectLane((SEL + 1) % 4); e.preventDefault(); }
 });
-document.addEventListener('keyup', e => { const k = e.key.toUpperCase(); if (k === 'S' || k === 'E') send(C.ACTION, SEL, k.charCodeAt(0), 1); });
+document.addEventListener('keyup', e => { const k = e.key.toUpperCase();
+  if (mode === 2) { if (CK_HOLD.includes(k)) send(C.CK_KEY, SEL, k.charCodeAt(0), 0); return; }
+  if (k === 'S' || k === 'E') send(C.ACTION, SEL, k.charCodeAt(0), 1); });
 let quant = false, mon = true, otis = true, sp = 0;
 document.getElementById('quant').onpointerdown = () => { quant = !quant; send(C.QUANT, 0, quant ? 1 : 0); };
 const monB = document.getElementById('mon'), monL = document.getElementById('monl');
@@ -168,8 +182,8 @@ if (be) be.addEventListener('status', s => {
     document.getElementById(id + 'd').textContent = M[k] < -90 ? '−∞' : M[k].toFixed(1) + ' dB';
   }
   const now = performance.now();
-  mode = s.mode; document.body.classList.toggle('stoch', mode === 1);
-  const mb = document.getElementById('mode'); mb.textContent = mode === 1 ? 'STOCHASTIC' : 'TAPE'; mb.classList.toggle('on', mode === 1);
+  mode = s.mode; document.body.classList.toggle('stoch', mode === 1); document.body.classList.toggle('clock', mode === 2);
+  const mb = document.getElementById('mode'); mb.textContent = ['TAPE', 'STOCHASTIC', 'CLOCK'][mode]; mb.classList.toggle('on', mode > 0);
   if (s.cells) s.cells.forEach((vars, c) => document.getElementById('pgc' + c).title = vars.join('\n'));
   if (mode === 1) {
     s.pg.forEach((lv, c) => { const d = document.getElementById('pgc' + c), f = s.pgf[c];
@@ -188,7 +202,18 @@ if (be) be.addEventListener('status', s => {
     q('[data-k=grec]').classList.toggle('rec', x.grec); q('[data-k=grec]').classList.toggle('on', x.grec);
     q('[data-k=gplay]').classList.toggle('on', x.gplay);
     q('[data-k=env]').classList.toggle('on', x.env);
-    q('[data-k=div]').textContent = 'DIV ' + DIVN[x.div];
+    q('[data-k=div]').textContent = mode === 2 ? 'Q ' + CKQ[x.ck.qi] : 'DIV ' + DIVN[x.div];
+    if (mode === 2) {
+      const k = x.ck;
+      L.querySelectorAll('[data-ck]').forEach(b => { const i = +b.dataset.ck, key = CK[i][0];
+        if (lastCk[v][i] !== undefined && k.flash[i] !== lastCk[v][i]) ckT[v][i] = now; lastCk[v][i] = k.flash[i];
+        const on = k.held[i] || (key === 'H' && k.half) || (key === 'I' && k.pitch) || (key === 'X' && k.shuffle) || (key === 'G' && k.glide) || (key === 'O' && k.roll) || (key === 'Z' && k.freeze);
+        b.classList.toggle('on', !!on); b.classList.toggle('flash', !on && now - (ckT[v][i] || 0) < 160);
+        if (key === 'H') b.textContent = ['H', 'H ½', 'H 2×'][k.half]; if (key === 'G') b.textContent = ['G', 'G ¼', 'G 1'][k.glide]; });
+      L.querySelectorAll('[data-nv]').forEach(b => { const i = +b.dataset.nv; b.classList.toggle('on', i < 6 ? i === k.nv : i === 6 ? k.dot : k.tri); });
+      const st = n => n === 0 ? '0' : (n > 0 ? '+' : '') + n;
+      L.querySelector('[data-k=ckinfo]').textContent = k.pitch && k.pair >= 0 ? `PITCH L ${st(PAIRS[k.pair][0])} R ${st(PAIRS[k.pair][1])}${k.combo ? ' · J+I' : ''}` : (k.combo ? 'J+I' : '');
+    }
     L.querySelectorAll('[data-len]').forEach(b => b.classList.toggle('on', Math.abs(x.ls) < 1e-3 && Math.abs(x.le - +b.dataset.len) < 1e-3));
     const len = Math.max(0.05, x.le - x.ls);
     q('.bar i').style.left = Math.max(0, Math.min(100, (x.ph - x.ls) / len * 100)) + '%';

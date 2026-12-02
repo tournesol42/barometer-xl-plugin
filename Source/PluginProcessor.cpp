@@ -61,10 +61,12 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_DLY_FB: delay->fb(c.a, c.b); break;
         case C_DLY_ENGINE: delay->engine(c.a != 0); break;
         case C_DLY_OTIS_RATE: { const double r[2] = { c.a, c.a }; delay->otis(nullptr, r, -1); break; }
-        case C_MODE: { const auto m = (bxl::Mode)juce::jlimit(0, 1, (int)c.a); C.setMode(m); delay->engine(m != bxl::MODE_CLOCK); break; }
+        case C_MODE: { const auto m = (bxl::Mode)juce::jlimit(0, 2, (int)c.a); C.setMode(m); delay->engine(m != bxl::MODE_CLOCK); break; }
         case C_PG: C.pgKey((int)c.a, c.b != 0); break;
         case C_ARM: C.toggleArm(v); break;
         case C_PRESSURE: C.setPressure(v, (int)c.a); break;
+        case C_CK_KEY: C.clockKey(v, (char)(int)c.a, c.b != 0); break;
+        case C_CK_NOTE: C.ckNote(v, (int)c.a); break;
         default: break;
     }
 }
@@ -101,10 +103,11 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     int pos = 0;
     while (pos < n) {
-        if (playing && hasPpq) while (tickOffset(nextTick) <= pos) { C.update((double)(sampleClock + pos) / sr * 1000); C.clockTick(nextTick); lastTick = nextTick; nextTick++; }
+        if (playing && hasPpq) while (tickOffset(nextTick) <= pos) { C.update((double)(sampleClock + pos) / sr * 1000); C.tickPos = tickF + pos * ticksPerSample; C.clockTick(nextTick); lastTick = nextTick; nextTick++; }
         int chunk = std::min(n - pos, 128);
         if (playing && hasPpq) { const int to = tickOffset(nextTick); if (to > pos) chunk = std::min(chunk, to - pos); }
         C.update((double)(sampleClock + pos) / sr * 1000);
+        C.tickPos = tickF + pos * ticksPerSample;   // exact song position (ticks) at this chunk: CLOCK mode's timeline
         for (int v = 0; v < NVX; v++) {
             voices[v]->process(inBuf.getReadPointer(0, pos), inBuf.getReadPointer(1, pos), vbuf.getWritePointer(0, pos), vbuf.getWritePointer(1, pos), chunk);
             for (int c = 0; c < 2; c++) {
@@ -144,6 +147,9 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         for (int k = 0; k < bxl::NUM_COMMANDS; k++) u.flash[k] = vo.flash[k];
         u.armed = vo.armed; u.pressure = vo.pressure; u.seqActive = vo.seq.active; u.seqCell = vo.seq.cell;
         u.seqStep = vo.seq.active && vo.seq.i >= 0 && vo.seq.i < vo.seq.n ? (int)vo.seq.steps[vo.seq.i].type : -1;
+        const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
+        u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
+        for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
     }
     ui.mode = C.mode;
     for (int c = 0; c < 64; c++) { ui.pgLvl[c] = (float)C.cellLevel(c); ui.pgFlash[c] = (float)C.cellFlash(c); ui.pgLatched[c] = C.pg[c].latched; }

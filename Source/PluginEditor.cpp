@@ -57,6 +57,13 @@ void BarometerEditor::timerCallback() {
         juce::Array<juce::var> ps; for (double pv : v.params) ps.add(pv); x->setProperty("params", ps);
         juce::Array<juce::var> fl; for (auto f : v.flash) fl.add((int)f); x->setProperty("flash", fl);
         x->setProperty("armed", v.armed); x->setProperty("pressure", v.pressure); x->setProperty("seq", v.seqActive);
+        { juce::DynamicObject::Ptr k = new juce::DynamicObject();
+          k->setProperty("nv", v.ckNv); k->setProperty("half", v.ckHalf); k->setProperty("glide", v.ckGlide); k->setProperty("qi", v.ckQi);
+          k->setProperty("dot", v.ckDot); k->setProperty("tri", v.ckTri); k->setProperty("pitch", v.ckPitch); k->setProperty("shuffle", v.ckShuffle);
+          k->setProperty("roll", v.ckRoll); k->setProperty("freeze", v.ckFreeze); k->setProperty("combo", v.ckCombo); k->setProperty("pair", v.ckPair);
+          k->setProperty("pvL", v.ckPv[0]); k->setProperty("pvR", v.ckPv[1]);
+          juce::Array<juce::var> f2, h2; for (int i = 0; i < bxl::NUM_CK; i++) { f2.add((int)v.ckFlash[i]); h2.add(v.ckHeld[i]); }
+          k->setProperty("flash", f2); k->setProperty("held", h2); x->setProperty("ck", juce::var(k.get())); }
         x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
         vs.add(juce::var(x.get()));
     }

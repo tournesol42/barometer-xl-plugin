@@ -83,6 +83,43 @@ int main() {
   check(u.v[0].seqActive && u.v[0].seqStep < 0, "QUANT: sequence pending until the next DIV tick");
   run(0.2); u = p.readUi(); check(u.v[0].seqStep >= 0, "QUANT: first step started on the grid");
   head.playing = false; cmd(0, C_MODE, 0); run(0.05); u = p.readUi(); check(!u.v[0].seqActive && u.mode == 0, "back to TAPE → sequences settle");
+
+  // ── CLOCK ──
+  // lane 1 gets a fresh 2-bar QUANT take, then CLOCK mode
+  cmd(0, C_QUANT, 1); cmd(1, C_CLR_DOWN); run(1.1); cmd(1, C_CLR_UP); cmd(1, C_RATEKEY, 8);
+  head.playing = true; head.ppq = 15.8; lvl = 0.4f; run(0.02);
+  cmd(1, C_REC_DOWN); cmd(1, C_REC_UP); run(4.3); cmd(1, C_REC_DOWN); cmd(1, C_REC_UP); run(0.3); u = p.readUi();
+  check(std::abs(u.v[1].loopE - 4.0) < 1e-6 && !u.v[1].rec, "CLOCK prep: 2-bar take on lane 2");
+  cmd(0, C_QUANT, 0); cmd(0, C_MODE, 2); run(0.05); u = p.readUi(); check(u.mode == 2 && u.quant, "CLOCK mode on (QUANT forced on)");
+  // locked timeline: tape position = song position (ticks) × tape seconds per tick, mod loop
+  auto lockedErr = [&]() { u = p.readUi(); const double want = std::fmod(head.ppq * 24 * (4.0 / 192), 4.0); double d = std::fmod(p.headPos(1, 0) - want + 6, 4.0) - 2;
+                           return std::abs(d); };
+  cmd(1, C_CK_KEY, '1', 1); run(0.3);
+  std::printf("      resync error %.1f ms (exact head position)\n", lockedErr() * 1000);
+  check(lockedErr() < 0.002, "1 (RESYNC): tape on the locked timeline");
+  // J: queued to the lane quantize grid (default 1/16), a slice, then back in time
+  cmd(1, C_CK_KEY, 'J', 1); cmd(1, C_CK_KEY, 'J', 0); run(0.006); u = p.readUi(); check(u.v[1].ckFlash[1] == 1, "J pressed (queued to the lane quantize grid, 1/16)");
+  run(3.0); std::printf("      after J slice: error %.1f ms\n", lockedErr() * 1000);
+  check(lockedErr() < 0.002, "J: slice played, back on the locked timeline");
+  // H: half speed, H H: back to 1 and re-aligned
+  cmd(1, C_CK_KEY, 'H', 1); run(0.3); u = p.readUi(); check(u.v[1].hr[0] == 0.5 && u.v[1].ckHalf == 1, "H → half speed");
+  cmd(1, C_CK_KEY, 'H', 1); run(0.3); cmd(1, C_CK_KEY, 'H', 1); run(0.5); u = p.readUi();
+  check(u.v[1].hr[0] == 1 && lockedErr() < 0.002, "H H → back to 1×, re-aligned");
+  // I: pitch pair on; I again: off
+  cmd(1, C_CK_KEY, 'I', 1); cmd(1, C_CK_KEY, 'I', 0); run(0.3); u = p.readUi(); check(u.v[1].ckPitch, "I → pitch pair on");
+  cmd(1, C_CK_KEY, 'I', 1); cmd(1, C_CK_KEY, 'I', 0); run(0.5); u = p.readUi(); check(!u.v[1].ckPitch && u.v[1].hr[0] == 1 && lockedErr() < 0.002, "I again → unison, in time");
+  // J + I held: combo keeps jumping; release → back in time
+  cmd(1, C_CK_KEY, 'J', 1); run(0.1); cmd(1, C_CK_KEY, 'I', 1); run(0.3); u = p.readUi(); check(u.v[1].ckCombo, "J+I held → combo running");
+  run(1.5); cmd(1, C_CK_KEY, 'I', 0); cmd(1, C_CK_KEY, 'J', 0); run(3.0); u = p.readUi();
+  check(!u.v[1].ckCombo && u.v[1].hr[0] == 1, "J+I released → combo ends, base rate");
+  std::printf("      after J+I: error %.1f ms\n", lockedErr() * 1000);
+  check(lockedErr() < 0.002, "J+I: back on the locked timeline");
+  // command quantize OFF: G fires at once
+  cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); run(0.02); u = p.readUi(); check(u.v[1].ckQi == 6, "lane DIV in CLOCK = command quantize (cycled to 1 BAR)");
+  cmd(1, C_DIV, 1); run(0.02); cmd(1, C_CK_KEY, 'G', 1); run(0.006); u = p.readUi(); check(u.v[1].ckQi == 0 && u.v[1].ckGlide == 1, "quantize OFF → G immediately");
+  // leave CLOCK: QUANT back to what it was
+  cmd(0, C_MODE, 0); run(0.05); u = p.readUi(); check(u.mode == 0 && !u.quant, "leave CLOCK → QUANT restored (off)");
+  head.playing = false; run(0.05);
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 
   std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;

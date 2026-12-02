@@ -47,6 +47,21 @@ extern const double PRESSURE[NUM_PRESSURE];
 struct CellVariant { int n = 0; StepType t[3]; };
 struct Step { StepType type; double sec = 0, dur = 0; int ticks = 0; };
 struct Sequence { bool active = false; int cell = 0; Step steps[3]; int n = 0, i = -1; bool quant = false, pending = true; double until = 0; int left = 0; };
+// ── CLOCK mode ──
+constexpr int NUM_CK = 13;
+extern const char CLOCK_KEYS[NUM_CK];                 // 1 J B S E H I T V O X Z G
+extern const char* CLOCK_NAMES[NUM_CK];
+extern const char* NOTE_NAMES[6];
+enum CkFn { CK_J_RETURN, CK_V_RETURN, CK_O_SHRINK, CK_Z_SCAN, CK_COMBO };
+struct CkTimer { bool byTick = true; int t = 0; double ms = 0; CkFn fn; };
+struct CkState {
+    int nv = 2; bool dot = false, tri = false; int half = 0; bool pitchOn = false; int pair = -1; double pv[2] = { 1, 1 };
+    double rotT = 0; int glide = 0; bool shuffle = false; bool held[128] = {};
+    std::array<CkTimer, 32> timers; int nt = 0;
+    std::array<std::pair<char, bool>, 32> q; int nq = 0;
+    uint32_t flash[NUM_CK] = {}; int qi = 2; double r0 = 1; int perm[32]; int permN = 0; bool freezeOn = false;
+    bool jActive = false, combo = false; bool roll = false; double rollA = 0, rollLen = 0; int rollStage = 0;
+};
 struct SeqTmp { bool micro = false, grain = false, res = false, ghost = false, stut = false, loop = false; };
 
 struct VoiceCtl {
@@ -67,6 +82,7 @@ struct VoiceCtl {
     Gest gs;
     // STOCHASTIC
     bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
+    CkState ck;
 };
 struct PgCell { bool held = false, latched = false, fading = false; double t0 = 0, ft0 = 0, fs = 0; double flashAt = -1e9; };
 
@@ -89,6 +105,10 @@ public:
     void setQuant(bool on);
     void clearTape(int v);
     void setMode(Mode m);
+    void clockKey(int v, char k, bool down);         // CLOCK command key (grid, screen, keyboard)
+    void ckNote(int v, int i);                       // note value 0–5, 6 = dotted, 7 = triplet
+    // exact host position (ticks, fractional) at the start of the current engine chunk, set by the processor
+    double tickPos = 0;
     void pgKey(int cell, bool down);                 // playground key (grid or screen)
     void toggleArm(int v) { vc[v].armed = !vc[v].armed; }
     void setPressure(int v, int p) { vc[v].pressure = std::max(0, std::min(NUM_PRESSURE - 1, p)); }
@@ -142,6 +162,26 @@ private:
     void applyStep(VoiceCtl& vo, const Step& st);
     void stochUpdate();
     void stochTick(int t);
+    // CLOCK
+    bool clockOn() const { return hostPlaying; }
+    double spt() const { return 60 / ((bpm > 0 ? bpm : 120) * PPQN); }
+    double nvTicks(const VoiceCtl& vo) const;
+    double tpt(const VoiceCtl& vo) const;
+    double tapeStep(const VoiceCtl& vo) const { return 6 * tpt(vo) * std::fabs(vo.ck.r0 != 0 ? vo.ck.r0 : 1); }
+    double lockedPos(const VoiceCtl& vo, int h = 0) const;
+    void ckJump(VoiceCtl& vo, bool hasPos = false, double pos = 0);
+    void ckAfter(VoiceCtl& vo, double ticks, CkFn fn);
+    void ckRunFn(VoiceCtl& vo, CkFn fn);
+    void ckBaseRates(VoiceCtl& vo);
+    double ckGlideSec(const VoiceCtl& vo) const;
+    void clockRun(VoiceCtl& vo, char k, bool down);
+    void ckNewPair(VoiceCtl& vo);
+    void ckComboStart(VoiceCtl& vo);
+    void ckComboStep(VoiceCtl& vo);
+    void clockModeTick(int t);
+    void ckTimersMs();
+    void enterClock(); void leaveClock();
+    bool quantBefore = false;
 };
 
 } // namespace bxl

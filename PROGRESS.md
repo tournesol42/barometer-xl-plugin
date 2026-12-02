@@ -32,8 +32,17 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Smoke test: +12 stochastic checks (all pass, 31 total).
 - Test page v3: TAPE/STOCHASTIC switch, 8×8 playground (tooltips = the cell's variants), ARM, PRESSURE, current step.
 
+## Session 4 — 2026-12-02 ✔
+- CLOCK mode in the controller, 1:1: 13 commands (1 J B S E H I T V O X Z G; holds B S E O Z J I), note values
+  1/32…1 BAR + DOT/TRI, per-lane command quantize (lane DIV in CLOCK = OFF…1 BAR), tick timers (J return, V return,
+  O roll shrink, Z scan, J+I combo), shuffle, stretch pitch pairs (±12 varispeed, −24 slow stretch, others stretch),
+  glide, enter/leave (QUANT forced on, restored after).
+- Locked timeline = Ableton's exact position per engine chunk (no latency lead needed). Measured on the tape head:
+  0.0 ms off after RESYNC, a J slice and a J+I combo (the browser had ≈ −10 ms).
+- Smoke test: +13 CLOCK checks (44 total, all pass). Test page v4: mode cycle TAPE → STOCHASTIC → CLOCK, CLOCK keys,
+  note values, Q per lane, pitch pair readout, keyboard.
+
 ## Next
-- Session 4: CLOCK mode (commands, quantize, stretch pitch, J+I combo).
 - Session 5: delay controller (divisions, free, snapshots, gestures, Otis scale/speed/MIDI fader, page 2).
 - Session 6: grid via serialosc (OSC/UDP), all LED pages.
 - Session 7: full HTML interface wired to the processor (state mirror), waveforms/reels.

@@ -82,6 +82,7 @@ public:
     VoiceStatus status;
     std::function<void(double)> onThrHit;
     const std::vector<float>& overview(int h) const { return heads[h].ov; }
+    double headPos(int h) const { return heads[h].subs[heads[h].act].phase / sr; }   // exact, seconds (tests / UI)
 
     double sr;
 private:

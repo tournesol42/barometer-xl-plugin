@@ -215,7 +215,11 @@ void Controller::toggleEnv(int v) { VoiceCtl& vo = vc[v]; vo.envOn = !vo.envOn; 
 void Controller::clearTape(int v) { VoiceCtl& vo = vc[v]; eng(vo).clear(); vo.tapeEmpty = true; vo.loopBars = 0; }
 void Controller::clearDown(int v) { vc[v].clearAt = nowMs + 1000; }
 void Controller::clearUp(int v) { vc[v].clearAt = -1; }
-void Controller::cycleDiv(int v, int d) { VoiceCtl& vo = vc[v]; vo.div = (vo.div + d + 6) % 6; }
+void Controller::cycleDiv(int v, int d) {
+    VoiceCtl& vo = vc[v];
+    if (mode == MODE_CLOCK) { vo.ck.qi = (vo.ck.qi + d + 7) % 7; return; }   // CLOCK: the lane's command quantize (OFF + DIVS)
+    vo.div = (vo.div + d + 6) % 6;
+}
 void Controller::setQuant(bool on) { quant = on; }
 
 // ───────── gestures ─────────
@@ -287,6 +291,7 @@ void Controller::hostState(bool playing, double b) {
 void Controller::update(double now) {
     nowMs = now;
     if (nowMs - lastStochMs >= 50) { lastStochMs = nowMs; stochUpdate(); }
+    ckTimersMs();
     for (auto& vo : vc) {
         if (vo.recHoldAt >= 0 && nowMs >= vo.recHoldAt) { vo.recHoldAt = -1; armThr(vo); }
         if (vo.clearAt >= 0 && nowMs >= vo.clearAt) { vo.clearAt = -1; clearTape(vo.v); }
@@ -306,7 +311,8 @@ void Controller::clockTick(int t) {
     if (t % BAR == 0) for (auto& vo : vc) barRec(vo, t);
     for (auto& vo : vc) if (vo.hasStopAt && t >= vo.stopAtT) { vo.hasStopAt = false; vo.recArm = ARM_NONE; finishTake(vo, t); }
     stochTick(t);
-    // (session 4–5: clockModeTick, dlyTick)
+    clockModeTick(t);
+    // (session 5: dlyTick)
     for (auto& vo : vc) {
         if (vo.nq && t % DIVS[vo.div].t == 0) {
             const int n = vo.nq; vo.nq = 0;
@@ -517,10 +523,225 @@ void Controller::pgKey(int cell, bool down) {
     }
 }
 void Controller::setMode(Mode m) {
-    // (session 4: leaveClock / enterClock)
+    if (mode == MODE_CLOCK && m != MODE_CLOCK) leaveClock();
+    const Mode was = mode;
     mode = m;
+    if (m == MODE_CLOCK && was != MODE_CLOCK) enterClock();
     for (auto& p : pg) { p.held = p.latched = p.fading = false; }
     if (m != MODE_STOCH) for (auto& vo : vc) if (vo.seq.active) settle(vo);
+}
+
+// ═══════════ CLOCK MODE ═══════════
+// Beat-locked actions in note values. Taps and holds land on the lane's command quantize grid; lanes keep a "locked"
+// timeline position (where the tape would be if nothing had been played with) and return to it after J, V, O.
+// Plugin: the timeline is Ableton's exact position at each engine chunk, so no latency lead is needed.
+const char CLOCK_KEYS[NUM_CK] = { '1', 'J', 'B', 'S', 'E', 'H', 'I', 'T', 'V', 'O', 'X', 'Z', 'G' };
+const char* CLOCK_NAMES[NUM_CK] = { "RESYNC", "JUMP", "BEAT RPT", "STUTTER", "STUT ENV", "HALF/DBL", "PITCH L/R", "ROTATE", "REV NOTE", "LOOP ROLL", "SHUFFLE", "FREEZE", "GLIDE" };
+const char* NOTE_NAMES[6] = { "1/32", "1/16", "1/8", "1/4", "1/2", "1 BAR" };
+static const char* CK_HOLD = "BSEOZJI";            // J and I are taps, but their release matters for J+I held
+static bool isHold(char k) { for (const char* p = CK_HOLD; *p; p++) if (*p == k) return true; return false; }
+static const double NOTE_W[6] = { 1.0 / 32, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1 };
+static const int PITCH_PAIRS[18][2] = { { 0, 7 }, { 0, -5 }, { -12, 12 }, { 0, 12 }, { -12, 0 }, { 7, -5 }, { -5, 7 }, { 0, -12 }, { 12, 7 }, { -7, 0 }, { 5, 0 },
+                                        { 0, 5 }, { -12, -5 }, { 7, 12 }, { -24, 0 }, { 0, -24 }, { -24, 7 }, { -24, -12 } };
+static const double GLIDE_BEATS[3] = { 0, 0.25, 1 };
+static const double HALF_F[3] = { 1, 0.5, 2 };
+constexpr double PS_WIN_MAIN = 0.06;
+constexpr int STEP16 = 6;
+static const int CK_QT[7] = { 0, 3, 6, 12, 24, 48, 96 };   // OFF + DIVS
+
+double Controller::nvTicks(const VoiceCtl& vo) const {
+    const auto& c = vo.ck; double t = NOTE_W[c.nv] * BAR; if (c.dot) t *= 1.5; if (c.tri) t *= 2.0 / 3; return std::max(1.0, t);
+}
+// tape seconds per clock tick at rate 1: exact for bar-recorded loops (loop length / its ticks), else from the tempo
+double Controller::tpt(const VoiceCtl& vo) const {
+    const double L = vo.loopE - vo.loopS; const int bars = vo.loopBars ? vo.loopBars : vo.homeBars;
+    return bars ? L / (bars * BAR) : spt();
+}
+// where the tape would be now if it had simply run in time since the song start (plus rotation)
+double Controller::lockedPos(const VoiceCtl& vo, int h) const {
+    const auto& c = vo.ck; const double s0 = vo.loopS, L = vo.loopE - vo.loopS;
+    if (!clockOn()) return voices[vo.v]->status.phase[h];
+    double x = (tickPos + c.rotT) * tpt(vo) * c.r0 * c.pv[h];   // an octave channel runs at ×2 / ×0.5
+    x = std::fmod(std::fmod(x, L) + L, L);
+    return s0 + x;
+}
+// pos: a tape position for both heads, or none = each head back to its own locked position
+void Controller::ckJump(VoiceCtl& vo, bool hasPos, double pos) {
+    const double L = vo.loopE - vo.loopS; double ps[2];
+    for (int h = 0; h < 2; h++) { const double p = hasPos ? pos : lockedPos(vo, h); ps[h] = vo.loopS + std::fmod(std::fmod(p - vo.loopS, L) + L, L); }
+    eng(vo).reset(ps[0], ps[1]);
+}
+void Controller::ckAfter(VoiceCtl& vo, double ticks, CkFn fn) {   // after a number of clock ticks (or the same time without a clock)
+    auto& c = vo.ck; if (c.nt >= (int)c.timers.size()) return;
+    CkTimer tm; tm.fn = fn;
+    if (clockOn()) { tm.byTick = true; tm.t = tick + (int)std::lround(ticks); }
+    else { tm.byTick = false; tm.ms = nowMs + ticks * spt() * 1000; }
+    c.timers[(size_t)c.nt++] = tm;
+}
+void Controller::ckTimersMs() {
+    for (auto& vo : vc) {
+        auto& c = vo.ck;
+        for (int i = 0; i < c.nt;) {
+            if (!c.timers[(size_t)i].byTick && nowMs >= c.timers[(size_t)i].ms) { const CkFn f = c.timers[(size_t)i].fn; c.timers[(size_t)i] = c.timers[(size_t)--c.nt]; ckRunFn(vo, f); }
+            else i++;
+        }
+    }
+}
+void Controller::ckRunFn(VoiceCtl& vo, CkFn fn) {
+    auto& c = vo.ck;
+    switch (fn) {
+        case CK_J_RETURN: c.jActive = false; if (!c.combo) ckJump(vo); break;
+        case CK_V_RETURN: ckBaseRates(vo); ckJump(vo); break;
+        case CK_O_SHRINK:
+            if (!c.roll || c.rollStage >= 3) break;
+            c.rollStage++; c.rollLen /= 2; eng(vo).loop(c.rollA, c.rollA + c.rollLen); ckAfter(vo, PPQN, CK_O_SHRINK); break;
+        case CK_Z_SCAN: if (!c.freezeOn) break; eng(vo).gscan(tapeStep(vo)); ckAfter(vo, nvTicks(vo), CK_Z_SCAN); break;
+        case CK_COMBO: ckComboStep(vo); break;
+    }
+}
+void Controller::ckBaseRates(VoiceCtl& vo) { const auto& c = vo.ck; const double f = HALF_F[c.half]; setRates(vo, c.r0 * f * c.pv[0], c.r0 * f * c.pv[1]); }
+double Controller::ckGlideSec(const VoiceCtl& vo) const { return GLIDE_BEATS[vo.ck.glide] * 60 / (bpm > 0 ? bpm : 120); }
+
+// a key press from grid, screen or keyboard: holds and taps go to the lane's quantize grid when the clock runs
+void Controller::clockKey(int v, char k, bool down) {
+    VoiceCtl& vo = vc[v]; auto& c = vo.ck;
+    if (down && isHold(k)) c.held[(int)k] = true;
+    if (!down) { if (!isHold(k) || !c.held[(int)k]) return; c.held[(int)k] = false; }
+    for (int i = 0; i < NUM_CK; i++) if (CLOCK_KEYS[i] == k && down) c.flash[i]++;
+    if (clockOn() && CK_QT[c.qi]) { if (c.nq < (int)c.q.size()) c.q[(size_t)c.nq++] = { k, down }; }
+    else clockRun(vo, k, down);                     // OFF = right away
+}
+void Controller::ckNote(int v, int i) {
+    auto& c = vc[v].ck;
+    if (i < 6) c.nv = i; else if (i == 6) { c.dot = !c.dot; c.tri = false; } else { c.tri = !c.tri; c.dot = false; }
+}
+void Controller::clockRun(VoiceCtl& vo, char k, bool down) {
+    auto& c = vo.ck; auto& e = eng(vo); const double s0 = vo.loopS, e0 = vo.loopE, L = e0 - s0, st = tapeStep(vo);
+    switch (k) {
+        case '1': c.rotT = 0; c.half = 0; ckBaseRates(vo); ckJump(vo); break;
+        case 'J': {                                  // random slice on the 1/16 grid, random note-value length, then back in time
+            if (!down) break;
+            if (c.held[(int)'I']) { ckComboStart(vo); break; }   // J + I held: keep jumping, new pitch pair on every jump
+            const int n = std::max(1, (int)std::floor(L / st)); const double start = s0 + rndi(n) * st;
+            static const double LM[4] = { 0.5, 1, 1, 2 }; const double len = std::max(STEP16 / 2.0, nvTicks(vo) * LM[rndi(4)]);
+            c.jActive = true; ckJump(vo, true, start); ckAfter(vo, len, CK_J_RETURN); break; }
+        case 'B': {                                  // beat repeat of the chosen note value while held (heads keep running: stays in time)
+            StutCmd m;
+            if (down) { m.on = true; m.size = nvTicks(vo) * spt(); m.dur = 1; m.shape = 0; m.hop = 1e9; m.jit = 0; m.exact = true; }
+            else c.held[(int)'E'] = false;
+            e.stut(m); break; }
+        case 'S': {                                  // stutter at the playhead while held: 10–30 ms
+            StutCmd m;
+            if (down) { m.on = true; m.size = 0.01 + rnd() * 0.02; m.dur = 1; m.shape = 0; m.hop = 1e9; m.jit = 0; m.exact = true; }
+            else c.held[(int)'E'] = false;
+            e.stut(m); break; }
+        case 'E':
+            if (!down) { e.stutEnv(true); break; }
+            if (c.held[(int)'S']) { const bool up = rnd() < 0.5; const double ratio = up ? 3 + rnd() * 5 : 0.15 + rnd() * 0.2; e.stutEnv(false, up ? 1 : -1, ratio, 1 + rnd() * 2); }
+            else if (c.held[(int)'B']) { const bool up = rnd() < 0.35; e.stutEnv(false, up ? 1 : -1, up ? 2 : 0.25, BAR * spt()); }
+            break;
+        case 'H': c.half = (c.half + 1) % 3; ckBaseRates(vo); if (c.half == 0) ckJump(vo); break;
+        case 'I': {                                  // stretch pitch pair L/R (time unchanged); second tap back to unison
+            if (!down) break;
+            if (c.held[(int)'J']) { ckComboStart(vo); break; }
+            const double pv0[2] = { c.pv[0], c.pv[1] };
+            if (c.pitchOn) { c.pitchOn = false; c.pv[0] = c.pv[1] = 1; e.pitch(1, 1, ckGlideSec(vo)); }
+            else ckNewPair(vo);
+            ckBaseRates(vo);
+            if ((c.pv[0] != pv0[0] || c.pv[1] != pv0[1]) && !c.jActive && !c.combo) ckJump(vo);
+            break; }
+        case 'T': c.rotT = std::fmod(c.rotT + (1 + rndi(15)) * STEP16, (double)BAR * std::max(1, vo.loopBars ? vo.loopBars : (vo.homeBars ? vo.homeBars : 1))); ckJump(vo); break;
+        case 'V': { const double f = HALF_F[c.half]; setRates(vo, -c.r0 * f * c.pv[0], -c.r0 * f * c.pv[1]); ckAfter(vo, nvTicks(vo), CK_V_RETURN); break; }
+        case 'O':                                    // loop roll: 1 bar → ½ → ¼ → ⅛ while held, one step per beat
+            if (down) {
+                const double barT = BAR * tpt(vo) * std::fabs(c.r0), len0 = std::min(barT, L);
+                const double a = s0 + std::floor((lockedPos(vo) - s0) / len0) * len0;
+                c.roll = true; c.rollA = a; c.rollLen = len0; c.rollStage = 0;
+                e.loop(a, std::min(e0, a + len0));
+                ckAfter(vo, PPQN, CK_O_SHRINK);
+            } else { c.roll = false; sendLoop(vo); ckJump(vo); }
+            break;
+        case 'X': c.shuffle = !c.shuffle; c.permN = 0; if (!c.shuffle) ckJump(vo); break;
+        case 'Z':                                    // freeze a cloud at the playhead, step it forward one 1/16 every note value
+            if (down) {
+                c.freezeOn = true;
+                GrainCmd g; g.on = true; g.freeze = true; g.density = 70; g.size = 0.12; g.spray = 0.02; g.rates = { 1 }; g.rev = 0; g.width = 0.8; g.detune = 4;
+                e.grain(g); ckAfter(vo, nvTicks(vo), CK_Z_SCAN);
+            } else { c.freezeOn = false; GrainCmd g; g.on = false; e.grain(g); }
+            break;
+        case 'G': c.glide = (c.glide + 1) % 3; e.param(TapeVoice::P::rateSlew, ckGlideSec(vo)); break;
+        default: break;
+    }
+}
+// a new L/R pitch pair. Octaves (±12) = varispeed: clean tape pitch, the channel loops over 2 bars / half a bar on the
+// grid; other intervals = stretch (pitch changes, timing does not); −24 = half-speed tape stretched one more octave down
+void Controller::ckNewPair(VoiceCtl& vo) {
+    auto& c = vo.ck; int i; do i = rndi(18); while (i == c.pair); c.pair = i; c.pitchOn = true;
+    double psv[2], win[2];
+    for (int h = 0; h < 2; h++) {
+        const int st2 = PITCH_PAIRS[i][h]; const bool oct = std::abs(st2) == 12;
+        c.pv[h] = oct ? std::pow(2.0, st2 / 12.0) : st2 == -24 ? 0.5 : 1;
+        psv[h] = oct ? 1 : st2 == -24 ? 0.5 : std::pow(2.0, st2 / 12.0);
+        win[h] = st2 == -24 ? 0.18 : PS_WIN_MAIN;
+    }
+    eng(vo).pitch(psv[0], psv[1], ckGlideSec(vo), win);
+}
+// J + I held: jump to a new slice with a new pitch pair, again and again; on release the current slice finishes, then back in time
+void Controller::ckComboStart(VoiceCtl& vo) { auto& c = vo.ck; if (c.combo) return; c.combo = true; ckComboStep(vo); }
+void Controller::ckComboStep(VoiceCtl& vo) {
+    auto& c = vo.ck;
+    if (!(c.held[(int)'J'] && c.held[(int)'I'])) { c.combo = false; c.jActive = false; ckBaseRates(vo); ckJump(vo); return; }
+    const double s0 = vo.loopS, e0 = vo.loopE, st = tapeStep(vo); const int n = std::max(1, (int)std::floor((e0 - s0) / st));
+    ckNewPair(vo); ckBaseRates(vo);
+    static const double LM[4] = { 0.5, 1, 1, 2 }; const double len = std::max(STEP16 / 2.0, nvTicks(vo) * LM[rndi(4)]);
+    c.jActive = true; ckJump(vo, true, s0 + rndi(n) * st);
+    ckAfter(vo, len, CK_COMBO);
+}
+void Controller::clockModeTick(int t) {
+    if (mode != MODE_CLOCK) return;
+    for (auto& vo : vc) {
+        auto& c = vo.ck;
+        if (c.nq && (!CK_QT[c.qi] || t % CK_QT[c.qi] == 0)) {
+            const int n = c.nq; std::pair<char, bool> q[32]; for (int i = 0; i < n; i++) q[i] = c.q[(size_t)i]; c.nq = 0;
+            for (int i = 0; i < n; i++) clockRun(vo, q[i].first, q[i].second);
+        }
+        if (c.nt) {                                  // due tick timers (in order of registration)
+            CkFn due[32]; int nd = 0;
+            for (int i = 0; i < c.nt;) { if (c.timers[(size_t)i].byTick && t >= c.timers[(size_t)i].t) { due[nd++] = c.timers[(size_t)i].fn; for (int j = i; j < c.nt - 1; j++) c.timers[(size_t)j] = c.timers[(size_t)j + 1]; c.nt--; } else i++; }
+            for (int i = 0; i < nd; i++) ckRunFn(vo, due[i]);
+        }
+        if (c.shuffle && !c.roll) {                  // slices of the chosen note value, in a new order every bar
+            const int nt = (int)std::lround(nvTicks(vo));
+            if (nt >= 3 && BAR % nt == 0 && t % nt == 0) {
+                const int n = BAR / nt, i = (t % BAR) / nt;
+                if (i == 0 || c.permN != n) { c.permN = n; for (int j = 0; j < n; j++) c.perm[j] = j; for (int j = n - 1; j > 0; j--) { const int r = rndi(j + 1); std::swap(c.perm[j], c.perm[r]); } }
+                const double sl = nt * tpt(vo) * std::fabs(c.r0), L = vo.loopE - vo.loopS;
+                const double barStart = lockedPos(vo) - i * sl;
+                double pos = barStart + c.perm[i] * sl; pos = vo.loopS + std::fmod(std::fmod(pos - vo.loopS, L) + L, L);
+                ckJump(vo, true, pos);
+            }
+        }
+    }
+}
+void Controller::enterClock() {
+    quantBefore = quant; setQuant(true);
+    for (auto& vo : vc) {
+        auto& c = vo.ck; c.r0 = vo.hr[0] != 0 ? vo.hr[0] : 1; c.half = 0; c.rotT = 0; std::fill(std::begin(c.held), std::end(c.held), false); c.nq = 0; c.nt = 0;
+        eng(vo).param(TapeVoice::P::fade, 0.006);      // short jumps for slicing
+        eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo));
+    }
+}
+void Controller::leaveClock() {
+    for (auto& vo : vc) {
+        auto& c = vo.ck; auto& e = eng(vo);
+        { StutCmd m; m.on = false; e.stut(m); } { GrainCmd g; g.on = false; e.grain(g); } e.pitch(1, 1, 0);
+        const bool moved = c.half || c.pitchOn;
+        c.pitchOn = false; c.pv[0] = c.pv[1] = 1; c.combo = false; c.jActive = false; c.shuffle = false; c.freezeOn = false; c.roll = false;
+        std::fill(std::begin(c.held), std::end(c.held), false); c.nq = 0; c.nt = 0;
+        if (moved) { c.half = 0; setRates(vo, c.r0, c.r0); }
+        sendLoop(vo); sendParam(vo, PR_FADE); sendParam(vo, PR_RATESLEW);
+    }
+    setQuant(quantBefore);
 }
 
 } // namespace bxl
