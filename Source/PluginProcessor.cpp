@@ -122,6 +122,10 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     if (n > vbuf.getNumSamples()) { inBuf.setSize(2, n, false, false, true); vbuf.setSize(2, n, false, false, true); sendBuf.setSize(2, n, false, false, true); dlyOut.setSize(2, n, false, false, true); }
     auto& C = *ctl;
     C.update((double)sampleClock / sr * 1000);
+    if (hasPendingLoad) {                                        // restore a saved state (from the set)
+        const juce::SpinLock::ScopedTryLockType lk(loadLock);
+        if (lk.isLocked()) { hasPendingLoad = false; bxlstate::apply(C, pendingLoad, monOn, monLvl); monG = monOn ? (float)monLvl : 0.f; }
+    }
     { int s1, n1, s2, n2; fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
       for (int i = 0; i < n1; i++) apply(cmds[(size_t)(s1 + i)]);
       for (int i = 0; i < n2; i++) apply(cmds[(size_t)(s2 + i)]);
@@ -183,6 +187,8 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     inPk = std::max(inPk, ip);
     outPk = std::max(outPk, std::max(buffer.getMagnitude(0, 0, n), buffer.getMagnitude(1, 0, n)));
     publish(bpm, ppq);
+    if (saveReq) { savedState = bxlstate::capture(C, monOn, monLvl); saveReq = false; saveReady = true; }
+    blocksSeen++;
 }
 
 void BarometerProcessor::publish(double bpm, double ppq) {
@@ -247,16 +253,26 @@ juce::String BarometerProcessor::cellsJson() {
     return juce::JSON::toString(cells, true);
 }
 
-// State: versioned from the start, so sets saved with this build still open after updates
+// State: everything but the tapes, as JSON inside a versioned ValueTree (sets from older builds still open)
 void BarometerProcessor::getStateInformation(juce::MemoryBlock& dest) {
-    juce::ValueTree s("BarometerXL"); s.setProperty("version", kStateVersion, nullptr);
-    // (full state save comes in session 8)
-    juce::MemoryOutputStream os(dest, false); s.writeToStream(os);
+    juce::var st;
+    if (ctl) {
+        const int seen = blocksSeen.load();
+        saveReady = false; saveReq = true;                       // the audio thread copies the state between two blocks
+        for (int i = 0; i < 60 && !saveReady; i++) { juce::Thread::sleep(5); if (i == 10 && blocksSeen.load() == seen) break; }   // audio not running → copy here
+        if (saveReady) st = savedState;
+        else { saveReq = false; st = bxlstate::capture(*ctl, monOn, monLvl); }
+    }
+    juce::ValueTree t("BarometerXL"); t.setProperty("version", kStateVersion, nullptr);
+    if (!st.isVoid()) t.setProperty("json", juce::JSON::toString(st, true), nullptr);
+    juce::MemoryOutputStream os(dest, false); t.writeToStream(os);
 }
 void BarometerProcessor::setStateInformation(const void* data, int size) {
-    auto s = juce::ValueTree::readFromData(data, (size_t)size);
-    if (!s.isValid()) return;
-    juce::ignoreUnused(s);
+    const auto t = juce::ValueTree::readFromData(data, (size_t)size);
+    if (!t.isValid() || !t.hasProperty("json")) return;
+    const auto st = juce::JSON::parse(t["json"].toString());
+    { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
+    hasPendingLoad = true;                                       // applied at the start of the next audio block
 }
 
 #ifndef BXL_NO_EDITOR

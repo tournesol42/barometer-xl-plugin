@@ -72,8 +72,21 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - To re-port a future browser-UI change: `python3 tools/make_ui.py /path/to/barometer-xl.html`.
 - Checked: Chrome with a fake backend (all modes + delay, 9 action types) and the real JUCE standalone in WebKitGTK.
 
+## Session 8 — 2026-12-02 ✔
+- CLOCK command quantize (lane Q) defaults to 1/8 (Tommy).
+- Full state in the Ableton set (`State.cpp`, version 2, JSON in a ValueTree, ≈3.5 KB): per lane params, loop/home/bar
+  lengths, rates, DIV, ENV, gestures (events + play), ARM/PRESSURE, CLOCK note value/DOT/TRI/Q/glide; mode, QUANT,
+  MONITOR; delay (divisions, feedback/link, filter, sends, glide, free times, Otis incl. scale, 20 snapshots, gesture);
+  playground seed (same cell variants per set). Tapes not saved; lanes reopen stopped. Captured / applied on the audio
+  thread (falls back to a direct copy when the host isn't running audio).
+- Smoke test: save → load into a new instance compares everything (all pass).
+
+## After the trial month
+- Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
+- Generative sequencer for delay snapshots.
+- Grid page for the Otis delay in TAPE/STOCH (needs a key combination).
+
 ## Next
-- Session 8: state save/restore of everything (tapes optional), polish, Ableton testing fixes.
 
 ## Decisions (Tommy, 2026-12-02)
 - MONITOR stays: dry input through, on/off + level (in Build 4+).

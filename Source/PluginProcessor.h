@@ -7,6 +7,7 @@
 #include "dsp/DelayEngine.h"
 #include "ctl/Controller.h"
 #include "GridLink.h"
+#include "State.h"
 #include <atomic>
 #include <memory>
 
@@ -75,7 +76,7 @@ public:
     double headPos(int v, int h) const { return voices[v] ? voices[v]->headPos(h) : 0; }   // tests
     // waveform overview for the UI: 2048 bins per head (max of 4), 16-bit, base64; empty if unchanged since `ver`
     juce::String overviewB64(int v, uint32_t& ver);                    // the playground's step names per cell (fixed per session)
-    static constexpr int kStateVersion = 1;
+    static constexpr int kStateVersion = bxlstate::kVersion;
 
 private:
     static constexpr int NVX = bxl::NV;
@@ -89,6 +90,10 @@ private:
     juce::AbstractFifo fifo{ 1024 }; std::array<Cmd, 1024> cmds;
     juce::SpinLock uiLock; UiState ui{}; double voiceOut[NVX] = {}; float inPk = 0, outPk = 0;
     void apply(const Cmd& c);
+    // state save / load: captured and applied on the audio thread
+    std::atomic<bool> saveReq{ false }, saveReady{ false }; juce::var savedState;
+    juce::SpinLock loadLock; juce::var pendingLoad; std::atomic<bool> hasPendingLoad{ false };
+    std::atomic<int> blocksSeen{ 0 };
     // MIDI CC from any of the Mac's MIDI inputs (as in the browser version) → lock-free queue → audio thread
     void timerCallback() override;                 // (message thread) open newly connected MIDI inputs
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;

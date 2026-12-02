@@ -60,7 +60,7 @@ struct CkState {
     double rotT = 0; int glide = 0; bool shuffle = false; bool held[128] = {};
     std::array<CkTimer, 32> timers; int nt = 0;
     std::array<std::pair<char, bool>, 32> q; int nq = 0;
-    uint32_t flash[NUM_CK] = {}; int qi = 2; double r0 = 1; int perm[32]; int permN = 0; bool freezeOn = false;
+    uint32_t flash[NUM_CK] = {}; int qi = 3; double r0 = 1; int perm[32]; int permN = 0; bool freezeOn = false;   // qi 3 = 1/8 (Tommy's default)
     bool jActive = false, combo = false; bool roll = false; double rollA = 0, rollLen = 0; int rollStage = 0;
 };
 // ── DELAY bus ──
@@ -151,6 +151,7 @@ public:
     void otLearn(int h) { dly.o.learn = dly.o.learn == h ? -1 : h; }
     void midiCC(int status, int cc, int val);       // any MIDI input: the Otis speed fader
     void dlySendAll();                              // push the whole delay state to the engine
+    void pushAll();                                 // after a state restore: every lane + the delay to the engine
     DlyState dly;
     // GRID (monome 16×8, via serialosc): keys in, LED levels (0–15, row-major 16 wide) out
     void gridKey(int x, int y, bool down);
@@ -229,6 +230,9 @@ private:
     void ckTimersMs();
     void enterClock(); void leaveClock();
     bool quantBefore = false;
+public:
+    bool quantBeforeClock() const { return quantBefore; }
+private:
     // DELAY
     double dlyBpm() const { return bpm > 0 ? bpm : 120; }
     void dlySecs(double* out) const;

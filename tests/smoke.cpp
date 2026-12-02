@@ -106,7 +106,7 @@ int main() {
   std::printf("      resync error %.1f ms (exact head position)\n", lockedErr() * 1000);
   check(lockedErr() < 0.002, "1 (RESYNC): tape on the locked timeline");
   // J: queued to the lane quantize grid (default 1/16), a slice, then back in time
-  cmd(1, C_CK_KEY, 'J', 1); cmd(1, C_CK_KEY, 'J', 0); run(0.006); u = p.readUi(); check(u.v[1].ckFlash[1] == 1, "J pressed (queued to the lane quantize grid, 1/16)");
+  cmd(1, C_CK_KEY, 'J', 1); cmd(1, C_CK_KEY, 'J', 0); run(0.006); u = p.readUi(); check(u.v[1].ckFlash[1] == 1, "J pressed (queued to the lane quantize grid, 1/8 default)");
   run(3.0); std::printf("      after J slice: error %.1f ms\n", lockedErr() * 1000);
   check(lockedErr() < 0.002, "J: slice played, back on the locked timeline");
   // H: half speed, H H: back to 1 and re-aligned
@@ -123,7 +123,7 @@ int main() {
   std::printf("      after J+I: error %.1f ms\n", lockedErr() * 1000);
   check(lockedErr() < 0.002, "J+I: back on the locked timeline");
   // command quantize OFF: G fires at once
-  cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); run(0.02); u = p.readUi(); check(u.v[1].ckQi == 6, "lane DIV in CLOCK = command quantize (cycled to 1 BAR)");
+  cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); cmd(1, C_DIV, -1); run(0.02); u = p.readUi(); check(u.v[1].ckQi == 6, "lane DIV in CLOCK = command quantize (cycled to 1 BAR)");
   cmd(1, C_DIV, 1); run(0.02); cmd(1, C_CK_KEY, 'G', 1); run(0.006); u = p.readUi(); check(u.v[1].ckQi == 0 && u.v[1].ckGlide == 1, "quantize OFF → G immediately");
   // leave CLOCK: QUANT back to what it was
   cmd(0, C_MODE, 0); run(0.05); u = p.readUi(); check(u.mode == 0 && !u.quant, "leave CLOCK → QUANT restored (off)");
@@ -164,6 +164,39 @@ int main() {
   run(2.1); u = p.readUi(); check(d1 == 13 && u.dly.div[0] == 3, "delay gesture replays the snapshot recall next bar");
   (void)gStart; head.playing = false; run(0.05);
 
+
+  // ── SAVE → LOAD round trip (a second plugin instance, as when Ableton reopens the set) ──
+  cmd(2, C_PARAM, bxl::PR_FILTER, 0.37); cmd(2, C_PARAM, bxl::PR_PANL, -0.9); cmd(3, C_SETLOOP, 1.5, 3.25); cmd(1, C_DIV, 1);
+  cmd(0, C_RATEKEY, 1); cmd(3, C_ENV); cmd(2, C_ARM); cmd(1, C_PRESSURE, 4); cmd(0, C_MON, 1, 0.55);
+  cmd(0, C_DLY_DIV, 10); cmd(1, C_DLY_DIV, 2); cmd(0, C_DLY_FLT, 0.5); cmd(2, C_SEND, 0.7); cmd(0, C_OT_NOTE, 3);
+  cmd(0, C_MODE, 2); cmd(1, C_CK_NOTE, 5); cmd(1, C_CK_NOTE, 7); cmd(0, C_DIV, 1); run(0.6);
+  cmd(0, C_SNAP_DOWN, 9); run(0.7); cmd(0, C_SNAP_UP, 9); run(0.05);
+  const auto a = p.readUi(); const auto cellsA = p.cellsJson();
+  juce::MemoryBlock mb; p.getStateInformation(mb);
+  std::printf("      state: %d bytes\n", (int)mb.getSize());
+  BarometerProcessor q; q.setPlayHead(&head); q.setPlayConfigDetails(2, 2, sr, B); q.prepareToPlay(sr, B);
+  q.setStateInformation(mb.getData(), (int)mb.getSize());
+  { juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); b2.clear(); q.processBlock(b2, m2); q.processBlock(b2, m2); }
+  const auto b = q.readUi();
+  bool same = true; auto eq = [&](bool ok, const char* what) { if (!ok) { std::printf("      differs: %s\n", what); same = false; } };
+  eq(b.mode == 2 && b.mode == a.mode, "mode"); eq(b.quant == a.quant, "quant"); eq(b.monOn == a.monOn, "monitor");
+  for (int v = 0; v < 4; v++) {
+    for (int k = 0; k < bxl::NUM_PARAMS; k++) eq(std::abs(b.v[v].params[k] - a.v[v].params[k]) < 1e-9, "params");
+    eq(std::abs(b.v[v].loopS - a.v[v].loopS) < 1e-9 && std::abs(b.v[v].loopE - a.v[v].loopE) < 1e-9, "loop");
+    eq(b.v[v].div == a.v[v].div && b.v[v].envOn == a.v[v].envOn && b.v[v].armed == a.v[v].armed && b.v[v].pressure == a.v[v].pressure, "lane flags");
+    eq(b.v[v].hr[0] == a.v[v].hr[0], "rate"); eq(b.v[v].ckNv == a.v[v].ckNv && b.v[v].ckTri == a.v[v].ckTri && b.v[v].ckQi == a.v[v].ckQi, "clock settings");
+    eq(b.v[v].gN == a.v[v].gN && b.v[v].gLenT == a.v[v].gLenT, "gestures");
+  }
+  eq(b.dly.div[0] == a.dly.div[0] && b.dly.div[1] == a.dly.div[1] && std::abs(b.dly.flt - a.dly.flt) < 1e-9, "delay divisions / filter");
+  for (int v = 0; v < 4; v++) eq(std::abs(b.dly.sends[v] - a.dly.sends[v]) < 1e-9, "sends");
+  for (int i = 0; i < 20; i++) eq(b.dly.snaps[i].used == a.dly.snaps[i].used, "snapshot slots");
+  eq(b.dly.snaps[9].used && b.dly.snaps[9].div[0] == 10, "snapshot 10 contents");
+  for (int i = 0; i < 12; i++) eq(b.dly.o.notes[i] == a.dly.o.notes[i], "Otis scale");
+  eq(b.dly.gs.nev == a.dly.gs.nev, "delay gesture");
+  eq(q.cellsJson() == cellsA, "playground cells (seed)");
+  check(same, "save → load into a new instance: everything restored");
+  check(!b.v[0].playing && !b.v[1].playing, "lanes come back stopped (tapes are not saved)");
+  cmd(0, C_MODE, 0); run(0.05);
   std::printf("cells sample: %s\n", p.cellsJson().substring(0, 160).toRawUTF8());
 
   std::printf(fails ? "SMOKE FAIL (%d)\n" : "SMOKE OK\n", fails); return fails ? 1 : 0;

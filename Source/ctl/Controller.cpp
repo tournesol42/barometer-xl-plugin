@@ -802,6 +802,15 @@ void Controller::dlySendFb() {
     for (int h = 0; h < 2; h++) f[h] = dly.fbHeld[h] ? (dly.fb[h] > 0 ? 0 : 1) : dly.fb[h];
     delay->fb(f[0], f[1]);
 }
+void Controller::pushAll() {
+    for (auto& vo : vc) {
+        for (int p = 0; p < NUM_PARAMS; p++) sendParam(vo, p);
+        sendLoop(vo); setRates(vo, vo.hr[0], vo.hr[1]);
+        eng(vo).param(TapeVoice::P::envOn, vo.envOn);
+        if (mode == MODE_CLOCK) { eng(vo).param(TapeVoice::P::fade, 0.006); eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo)); }
+    }
+    dlySendAll();
+}
 void Controller::dlySendAll() {
     if (!delay) return;
     delay->engine(otOn()); otSend(); dlySendTime(false); dlySendFb(); delay->filter(dly.flt);
