@@ -43,7 +43,9 @@ var capture(const bxl::Controller& c, bool monOn, double monLvl) {
         x->setProperty("params", arr(vo.params, bxl::NUM_PARAMS));
         x->setProperty("loop", juce::Array<var>{ vo.loopS, vo.loopE }); x->setProperty("home", arr(vo.home, 2));
         x->setProperty("loopBars", vo.loopBars); x->setProperty("homeBars", vo.homeBars);
-        x->setProperty("hr", arr(vo.hr, 2)); x->setProperty("bpos", vo.bpos); x->setProperty("div", vo.div); x->setProperty("envOn", vo.envOn);
+        { // CLOCK: save the base speed, not the speed HALF/DBL or PITCH L/R happen to give right now (CLOCK resets those on load)
+            const double r0 = vo.ck.r0;
+            if (c.mode == bxl::MODE_CLOCK) x->setProperty("hr", juce::Array<var>{ r0, r0 }); else x->setProperty("hr", arr(vo.hr, 2)); } x->setProperty("bpos", vo.bpos); x->setProperty("div", vo.div); x->setProperty("envOn", vo.envOn);
         x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig));
         auto ck = obj(); ck->setProperty("nv", vo.ck.nv); ck->setProperty("dot", vo.ck.dot); ck->setProperty("tri", vo.ck.tri);
         ck->setProperty("qi", vo.ck.qi); ck->setProperty("glide", vo.ck.glide); x->setProperty("ck", var(ck.get()));

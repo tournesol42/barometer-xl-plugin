@@ -229,6 +229,15 @@ int main() {
     check(std::abs(u2.v[2].params[bxl::PR_FILTER] - 0.37) < 1e-9, "control state survives it too"); }
   { BarometerProcessor e; e.setPlayConfigDetails(2, 2, sr, B); e.prepareToPlay(sr, B); juce::MemoryBlock m0; e.getStateInformation(m0);
     std::printf("      empty set state: %d bytes\n", (int)m0.getSize()); }
+  // CLOCK: a set saved while HALF / PITCH L/R are on comes back at the base speed
+  { cmd(0, C_MODE, 2); run(0.05); const double base = p.readUi().v[0].hr[0];
+    cmd(0, C_CK_KEY, 'H', 1); cmd(0, C_CK_KEY, 'H', 0); run(0.3); cmd(0, C_CK_KEY, 'I', 1); cmd(0, C_CK_KEY, 'I', 0); run(0.3);
+    const auto uh = p.readUi(); std::printf("      CLOCK base %.3f, now L %.3f R %.3f\n", base, uh.v[0].hr[0], uh.v[0].hr[1]);
+    juce::MemoryBlock m4; p.getStateInformation(m4); BarometerProcessor r; r.setPlayConfigDetails(2, 2, sr, B); r.prepareToPlay(sr, B); r.setStateInformation(m4.getData(), (int)m4.getSize());
+    juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); for (int i = 0; i < 5; i++) { b2.clear(); r.processBlock(b2, m2); }
+    const auto ur = r.readUi();
+    check((uh.v[0].hr[0] != base || uh.v[0].hr[1] != base) && std::abs(ur.v[0].hr[0] - base) < 1e-9 && std::abs(ur.v[0].hr[1] - base) < 1e-9, "CLOCK set reopens at its base speed (not HALF / PITCH L/R)");
+    cmd(0, C_MODE, 0); run(0.05); }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };

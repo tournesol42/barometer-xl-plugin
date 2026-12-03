@@ -104,6 +104,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Smoke: 82 checks (forward/backward/random, wrap, holds, other channel ignored, CLOCK, delay stored-only, save).
 - STOCH mode uses the TAPE command list (asked Tommy; default kept unless he says otherwise).
 
+- Fix (2026-12-03, Tommy: "reopens an octave down"): in CLOCK the set saved the lanes' momentary speeds (with HALF/DBL,
+  PITCH L/R) and reopening took those as the CLOCK base. Now CLOCK saves the base speed (ck.r0). Sets saved before
+  the fix keep the wrong base: TAPE mode → rate key 1 on each lane → back to CLOCK. Smoke: 83 checks.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.
