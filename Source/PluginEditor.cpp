@@ -15,14 +15,18 @@ BarometerEditor::BarometerEditor(BarometerProcessor& p) : AudioProcessorEditor(&
             c.a = (double)v.getProperty("a", 0.0); c.b = (double)v.getProperty("b", 0.0);
             proc.push(c);
         })
-        .withEventListener("trigIn", [this](juce::var v) { proc.setTrigInput(v.getProperty("name", "").toString()); });
+        .withEventListener("trigIn", [this](juce::var v) { proc.setTrigInput(v.getProperty("name", "").toString()); })
+        .withEventListener("size", [this](juce::var v) {             // the page's content height: the window fits it (LANES on/off, delay panel)
+            const int h = juce::jlimit(300, 1800, (int)v.getProperty("h", 900));
+            proc.editorH = h; if (std::abs(getHeight() - h) > 1) setSize(getWidth(), h);
+        });
     web = std::make_unique<juce::WebBrowserComponent>(opts);
     addAndMakeVisible(*web);
     web->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
 #endif
     setResizable(true, true);
-    setResizeLimits(900, 600, 2600, 1800);
-    setSize(1320, 900);
+    setResizeLimits(900, 300, 2600, 1800);
+    setSize(1320, proc.editorH > 0 ? proc.editorH : 900 - 162 * (4 - proc.lanesOn()));   // opens at the last fitted height
     startTimerHz(30);
 }
 BarometerEditor::~BarometerEditor() { stopTimer(); }

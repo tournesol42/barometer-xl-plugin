@@ -2,12 +2,13 @@
 import asyncio, json, math, base64, struct, sys
 from playwright.async_api import async_playwright
 mock = """window.__JUCE__={backend:{sent:[],emitEvent(n,o){this.sent.push(o)},addEventListener(n,f){window._st=f}}};"""
+ON = [True, True, True, True]
 def voice(i, mode):
     ck = {'nv':2,'half':1 if i==0 else 0,'glide':0,'qi':2,'dot':False,'tri':False,'pitch':i==1,'shuffle':False,'roll':False,'freeze':False,'combo':False,'pair':3,'pvL':1,'pvR':2,'flash':[0]*13,'held':[False]*13}
     return {'p': i!=3, 'r': i==0, 'arm': 1 if i==1 else 0, 'thr': i==2, 'env': i==3, 'envLvl':0.5, 'micro': False, 'stut': False, 'grec': False, 'gplay': i==2, 'gq': True, 'gn': 3 if i==2 else 0,
       'glenT': 96, 'glen': 2000, 'div': 1, 'hl': 1, 'hrr': 0.5 if i==0 else 1, 'ls': 0, 'le': 4 if i==0 else 8, 'ph': 1.2, 'tape': 0.3, 'vo': 0.2,
       'params': [0.8,1,1,1,-0.5,0.5,0,0.1,0.05,-40,0.303,0.667], 'flash':[0]*12, 'armed': i!=2, 'pressure': 2, 'seq': i<2, 'seqStep': 'RESONANCE', 'seqI': 0, 'seqN': 2, 'seqPending': i==1,
-      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1]}
+      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i]}
 def ov():
     vals = [int(65535 * abs(math.sin(k / 40)) * (0.3 + 0.7 * ((k // 300) % 2))) for k in range(2048)]
     return base64.b64encode(struct.pack('<4096H', *(vals + vals[::-1]))).decode()
@@ -48,6 +49,23 @@ async def main():
     await pg.click('#dly-btn'); await pg.wait_for_timeout(150); await pg.screenshot(path='ui_seq_delay.png')
     sent = await pg.evaluate("__JUCE__.backend.sent")
     names = await pg.evaluate("Object.fromEntries(Object.entries(CMD).map(([k,v])=>[v,k]))")
-    print('commands:', [('trigIn', c['name']) if 'name' in c else ('---',) if c.get('t') == -1 else (names[str(c['t'])], c['v'], round(c['a'],3), c['b']) for c in sent])
+    # LANES: only lane 1 on → lanes 2-4 hidden, window shrinks
+    if await pg.evaluate("document.getElementById('dly-btn').classList.contains('on')"): await pg.click('#dly-btn')
+    ON[1] = ON[2] = ON[3] = False
+    await pg.evaluate("s=>window._st(s)", status(0)); await pg.wait_for_timeout(300)
+    hid = await pg.evaluate("[0,1,2,3].map(v=>getComputedStyle(document.getElementById('lane'+v)).display).join(',')+' sel='+SEL+' pills='+[0,1,2,3].map(v=>document.getElementById('lane-on'+v).classList.contains('on')?1:0).join('')")
+    sizes = await pg.evaluate("__JUCE__.backend.sent.filter(c=>'h' in c).map(c=>c.h)")
+    print('lanes:', hid, 'sizes:', sizes)
+    await pg.set_viewport_size({'width':1320,'height': sizes[-1]}); await pg.wait_for_timeout(200)
+    await pg.screenshot(path='ui_one_lane.png')
+    await pg.click('#lane-on2'); await pg.click('#lane-on0');   # 2nd: last lane on → ignored await pg.wait_for_timeout(100)
+    sent2 = await pg.evaluate("__JUCE__.backend.sent.filter(c=>c.t!==undefined).slice(-2)")
+    print('lane clicks:', [(names[str(c['t'])], c['v'], c['a']) for c in sent2])
+    # Shift+drag in CLOCK → C_SETLOOP_SNAP
+    await pg.evaluate("S.mode='clock'; setLoop(V[0], 1.1, 2.2)")
+    await pg.keyboard.down('Shift'); await pg.evaluate("setLoop(V[0], 1.1, 2.2)"); await pg.keyboard.up('Shift')
+    sent3 = await pg.evaluate("__JUCE__.backend.sent.filter(c=>c.t!==undefined).slice(-2)")
+    print('loop:', [(names[str(c['t'])], c['v'], c['a'], c['b']) for c in sent3])
+    print('commands:', [('trigIn', c['name']) if 'name' in c else ('size', c['h']) if 'h' in c else ('---',) if c.get('t') == -1 else (names[str(c['t'])], c['v'], round(c['a'],3), c['b']) for c in sent])
     print('errors:', errs or 'none'); await b.close()
 asyncio.run(main())

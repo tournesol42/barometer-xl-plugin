@@ -108,6 +108,16 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   PITCH L/R) and reopening took those as the CLOCK base. Now CLOCK saves the base speed (ck.r0). Sets saved before
   the fix keep the wrong base: TAPE mode → rate key 1 on each lane → back to CLOCK. Smoke: 83 checks.
 
+## Session 11 — LANES on/off, Shift-snap loops (2026-12-04)
+- LANES tile (header, after MODE): each lane on/off. A new instance opens with lane 1 only. Off = hidden, not
+  processed (after a 100 ms fade-out), keys/grid/MIDI sequencer/playground ignore it, grid rows dark; its tape is kept
+  and saved. At least one lane stays on. Sets saved before (state < v4) open with all four lanes on.
+- The plugin window fits the content: the page reports its height ("size" event) → editor setSize. Also follows the
+  delay panel. Opens at the last fitted height (else estimated from the lanes on).
+- CLOCK: Shift+drag on the loop brackets snaps both points to 1/4 steps from the tape start (C_SETLOOP_SNAP; the beat
+  = the lane's tape seconds per beat). Snapped loop ≥ 1/4. Other modes: unchanged.
+- Smoke: 90 checks. Standalone (WebKit) checked: one lane, window shrinks.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

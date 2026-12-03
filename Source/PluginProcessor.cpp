@@ -96,6 +96,8 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_DIV: C.cycleDiv(v, (int)c.a); break;
         case C_PARAM: C.setParam(v, (int)c.a, c.b); break;
         case C_SETLOOP: C.setLoop(v, c.a, c.b); break;
+        case C_SETLOOP_SNAP: C.setLoopSnap(v, c.a, c.b); break;
+        case C_LANE_ON: C.laneOn(v, c.a > 0.5); break;
         case C_QUANT: C.setQuant(c.a != 0); break;
         case C_SEND: C.dlySetSend(v, c.a); break;
         case C_MON: monOn = c.a != 0; monLvl = c.b; break;
@@ -185,6 +187,10 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         C.update((double)(sampleClock + pos) / sr * 1000);
         C.tickPos = tickF + pos * ticksPerSample;   // exact song position (ticks) at this chunk: CLOCK mode's timeline
         for (int v = 0; v < NVX; v++) {
+            if (!C.vc[v].on) {                                    // lane off: not processed (after 100 ms, so its stop fades out)
+                if (offSmp[v] > (int)(0.1 * sr)) { sendG[v] = 0; continue; }
+                offSmp[v] += chunk;
+            } else offSmp[v] = 0;
             voices[v]->process(inBuf.getReadPointer(0, pos), inBuf.getReadPointer(1, pos), vbuf.getWritePointer(0, pos), vbuf.getWritePointer(1, pos), chunk);
             const float st = (float)C.dly.sends[v], g0 = sendG[v], g1 = g0 + (st - g0) * std::min(1.f, chunk / (0.03f * (float)sr));   // ≈30 ms smoothing
             for (int c = 0; c < 2; c++) {
@@ -236,7 +242,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
-        u.trig = vo.trig;
+        u.trig = vo.trig; u.on = vo.on;
     }
     ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;

@@ -132,7 +132,7 @@ function onStatus(s) {
   const o = d.o; D.o.sp = [o.sp, o.sp]; D.o.raw = [o.raw, o.raw]; D.o.flip = [o.flip, o.flip]; D.o.mul = [o.mul, o.mul]; D.o.lock = o.lock; D.o.slew = o.slew;
   D.o.notes = o.notes; D.o.learn = o.learn ? 0 : -1; D.o.map = o.map >= 0 ? [{ cc: o.map }] : [];
 }
-if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); });   // trigStatus: the sequencer controls (below)
+if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); laneStatus(s); });   // trigStatus: the sequencer controls (below)
 
 // playground: levels and flashes come from the plugin
 drawPlayground = () => {
@@ -218,3 +218,58 @@ function trigStatus(s) {
   }
 }
 ensureSeqUI();
+
+// ── LANES: switch lanes on/off (off = hidden, not processed, tape kept); the window follows the content ──
+const LANE_ON = [true, false, false, false];
+(function () {
+  const st = document.createElement('style');
+  st.textContent = '#lanes-row .pill { min-width: 26px; padding-left: 8px; padding-right: 8px; } .lane.off { display: none; } body { align-items: flex-start; }';
+  document.head.appendChild(st);
+})();
+function ensureLanesTile() {
+  const tiles = document.querySelector('#topline .tiles');
+  if (!tiles || document.getElementById('lanes-row')) return;
+  const t = document.createElement('div'); t.className = 'tile';
+  t.innerHTML = '<div class="cap">LANES</div><div class="row" id="lanes-row">' +
+    [0, 1, 2, 3].map(v => `<button class="pill" id="lane-on${v}" title="Lane ${v + 1} on/off. Off: hidden and not processed; its tape is kept">${v + 1}</button>`).join('') + '</div>';
+  tiles.insertBefore(t, tiles.children[1] || null);                 // right after MODE
+  [0, 1, 2, 3].forEach(v => document.getElementById('lane-on' + v).addEventListener('click', () => {
+    if (LANE_ON[v] && LANE_ON.filter(Boolean).length === 1) return;  // keep at least one lane
+    tx('C_LANE_ON', v, LANE_ON[v] ? 0 : 1);
+  }));
+}
+function showLanes() {
+  ensureLanesTile();
+  V.forEach(vo => {
+    const on = LANE_ON[vo.v];
+    const el = document.getElementById('lane' + vo.v); if (el) el.classList.toggle('off', !on);
+    const b = document.getElementById('lane-on' + vo.v); if (b) b.classList.toggle('on', on);
+  });
+  if (!LANE_ON[SEL]) { const f = LANE_ON.indexOf(true); if (f >= 0) selectVoice(f); }
+}
+let lastH = 0;
+function reportSize() {                                             // the plugin window fits the visible content
+  const d = document.getElementById('device'); if (!d || !BE) return;
+  const h = Math.ceil(d.getBoundingClientRect().bottom + 18);
+  if (Math.abs(h - lastH) > 1) { lastH = h; BE.emitEvent('size', { h }); }
+}
+function laneStatus(s) {
+  if (s.voices) {
+    let changed = false;
+    s.voices.forEach((x, v) => { if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
+    if (changed || !document.getElementById('lanes-row')) showLanes();
+  }
+  reportSize();
+}
+
+// ── Shift+drag on the loop brackets: in CLOCK both points snap to 1/4 steps (done in the engine) ──
+let SHIFT = false;
+['pointerdown', 'pointermove', 'pointerup'].forEach(t => window.addEventListener(t, e => { SHIFT = e.shiftKey; }, true));
+window.addEventListener('keydown', e => { if (e.key === 'Shift') SHIFT = true; }, true);
+window.addEventListener('keyup', e => { if (e.key === 'Shift') SHIFT = false; }, true);
+{ const plainSetLoop = setLoop;
+  setLoop = (vo, s, e, keepHome) => {
+    if (SHIFT && S.mode === 'clock' && !keepHome) { vo.loopBars = 0; tx('C_SETLOOP_SNAP', vo.v, s, e); return; }   // status brings back the snapped points
+    plainSetLoop(vo, s, e, keepHome);
+  }; }
+showLanes();

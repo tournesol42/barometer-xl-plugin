@@ -22,7 +22,7 @@ Controller::Controller(double s, uint64_t seed) : sr(s) {
     if (!seed) seed = testSeed;
     if (!seed) seed = (uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() * 0x9E3779B97F4A7C15ull;
     rng = Rng(seed);
-    for (int v = 0; v < NV; v++) { vc[v].v = v; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def;
+    for (int v = 0; v < NV; v++) { vc[v].v = v; vc[v].on = v == 0; for (int p = 0; p < NUM_PARAMS; p++) vc[v].params[p] = PARAMS[p].def;   // a new instance: lane 1 only
         for (auto& f : vc[v].flashAt) f = -1e9; for (auto& f : vc[v].ckFlashAt) f = -1e9; }
     pgSeed = std::floor(rnd() * 1e6);
     buildCells();
@@ -59,6 +59,16 @@ void Controller::setParam(int v, int id, double val) {
     vc[v].params[id] = std::max(PARAMS[id].min, std::min(PARAMS[id].max, val)); sendParam(vc[v], id);
 }
 // keepHome = true for random sub-loops (L); otherwise the new loop becomes the voice's home loop
+// Shift+drag in CLOCK: both loop points on 1/4 steps from the tape start (a bar line: CLOCK records from the bar)
+void Controller::setLoopSnap(int v, double s, double e) {
+    if (mode != MODE_CLOCK) { setLoop(v, s, e); return; }
+    const double beat = tpt(vc[v]) * PPQN;
+    s = std::round(s / beat) * beat; e = std::round(e / beat) * beat;
+    while (s + beat > MAX_LOOP + 1e-9 && s > 0) s -= beat;
+    if (e < s + beat) e = s + beat;
+    while (e > MAX_LOOP + 1e-9) e -= beat;
+    setLoop(v, s, e);
+}
 void Controller::setLoop(int v, double s, double e, bool keepHome) {
     VoiceCtl& vo = vc[v]; const double minLen = 0.05;
     s = std::max(0.0, std::min(s, MAX_LOOP - minLen));
@@ -87,7 +97,7 @@ void Controller::setPlaying(VoiceCtl& vo, bool on) { vo.playing = on; eng(vo).pa
 // ───────── actions ─────────
 // User actions are quantized in QUANT mode; gesture playback calls doAction directly (already on the grid).
 void Controller::userAction(int v, Action a) {
-    VoiceCtl& vo = vc[v];
+    VoiceCtl& vo = vc[v]; if (!vo.on) return;
     if (clockAlive()) { if (vo.nq < (int)vo.queue.size()) vo.queue[(size_t)vo.nq++] = a; return; }   // fired on the next DIV tick
     gestLog(vo, a);
     doAction(vo, a);
@@ -141,7 +151,20 @@ void Controller::rateKey(VoiceCtl& vo, int i) {
     setRates(vo, r, r);
 }
 
-void Controller::togglePlay(int v) { setPlaying(vc[v], !vc[v].playing); }
+void Controller::togglePlay(int v) { if (vc[v].on) setPlaying(vc[v], !vc[v].playing); }
+void Controller::laneOn(int v, bool on) {
+    VoiceCtl& vo = vc[v]; if (vo.on == on) return;
+    if (!on) {                                                  // stop everything on it; the tape stays
+        if (vo.trig.held) { if (vo.trig.heldClock) clockKey(v, vo.trig.held, false); else { Action a; a.k = vo.trig.held; a.up = true; userAction(v, a); } vo.trig.held = 0; }
+        if (vo.seq.active) settle(vo);
+        vo.gs.play = false; vo.gs.rec = false; vo.nq = 0; vo.recHoldAt = -1;
+        if (vo.thrArmed) { vo.thrArmed = false; eng(vo).thrArm(false); }
+        vo.recArm = ARM_NONE; vo.hasStopAt = false;
+        if (vo.rec) setRec(vo, false);
+        setPlaying(vo, false);
+    }
+    vo.on = on;
+}
 void Controller::setRec(VoiceCtl& vo, bool on) { vo.rec = on; if (on) vo.tapeEmpty = false; eng(vo).param(TapeVoice::P::rec, on); }
 // FREE: REC toggles immediately. QUANT (clock running): punch in/out on the next bar line; pressing again while
 // armed cancels. The first take on an empty tape sets the loop to its length in (nearest) whole bars.
@@ -162,7 +185,7 @@ void Controller::toggleRec(VoiceCtl& vo) {
 }
 // Hold REC 2 s (lane not recording) → threshold arm. Short press works on release. REC while armed cancels.
 void Controller::recDown(int v) {
-    VoiceCtl& vo = vc[v];
+    VoiceCtl& vo = vc[v]; if (!vo.on) return;
     if (vo.thrArmed) { vo.thrArmed = false; eng(vo).thrArm(false); return; }
     if (vo.rec || vo.recArm != ARM_NONE) { toggleRec(vo); return; }
     vo.recHoldAt = nowMs + 2000;
@@ -391,7 +414,7 @@ void Controller::makeSequence(int cell, VoiceCtl& vo, Sequence& q) {
     }
 }
 void Controller::launch(VoiceCtl& vo, int cell) {
-    if (!vo.armed) return;
+    if (!vo.armed || !vo.on) return;
     if (!vo.seq.active) { vo.seqBase[0] = vo.hr[0]; vo.seqBase[1] = vo.hr[1]; vo.hasSeqBase = true; }   // the rate to come back to
     makeSequence(cell, vo, vo.seq);
     pg[cell].flashAt = nowMs;
@@ -610,7 +633,7 @@ double Controller::ckGlideSec(const VoiceCtl& vo) const { return GLIDE_BEATS[vo.
 
 // a key press from grid, screen or keyboard: holds and taps go to the lane's quantize grid when the clock runs
 void Controller::clockKey(int v, char k, bool down) {
-    VoiceCtl& vo = vc[v]; auto& c = vo.ck;
+    VoiceCtl& vo = vc[v]; auto& c = vo.ck; if (!vo.on && down) return;
     if (down && isHold(k)) c.held[(int)k] = true;
     if (!down) { if (!isHold(k) || !c.held[(int)k]) return; c.held[(int)k] = false; }
     for (int i = 0; i < NUM_CK; i++) if (CLOCK_KEYS[i] == k && down) { c.flash[i]++; vo.ckFlashAt[i] = nowMs; }
@@ -800,7 +823,7 @@ static int trigStep(TrigSeq& t, int n, int r) {             // next index in 0..
 }
 void Controller::midiNote(int ch, bool on) {
     for (auto& vo : vc) {
-        auto& t = vo.trig; if (!t.on || t.ch != ch) continue;
+        auto& t = vo.trig; if (!t.on || t.ch != ch || !vo.on) continue;
         if (t.held) {                                       // release the previous command (holds follow the gate)
             if (t.heldClock) clockKey(vo.v, t.held, false); else { Action a; a.k = t.held; a.up = true; userAction(vo.v, a); }
             t.held = 0;
@@ -969,6 +992,7 @@ void Controller::gridKey(int x, int y, bool down) {
     const int v = y >> 1; VoiceCtl& vo = vc[v];
     if (mode == MODE_CLOCK && dlyPage) { delayGridKey(x, y, down); return; }
     if (mode == MODE_CLOCK && x == 15 && y == 0) { if (down) dlyPage = true; return; }   // → delay page
+    if (!vo.on && down) return;                                                           // lane off
     if (mode == MODE_CLOCK) {
         if ((y & 1) == 0) { if (x < NUM_CK) clockKey(v, CLOCK_KEYS[x], down); return; }
         if (x >= 6 && x <= 13) { if (down) ckNote(v, x - 6); return; }
@@ -990,7 +1014,7 @@ void Controller::gridKey(int x, int y, bool down) {
 }
 void Controller::stochGridKey(int x, int y, bool down) {
     if (x >= 8) { pgKey(y * 8 + (x - 8), down); return; }
-    const int v = y >> 1;
+    const int v = y >> 1; if (!vc[v].on && down) return;
     if ((y & 1) == 0) {
         if (!down) return;
         if (x == 0) toggleArm(v); else if (x >= 1 && x <= 5) setPressure(v, x - 1);
@@ -1077,6 +1101,10 @@ void Controller::gridLEDs(uint8_t* L) const {
     if (mode == MODE_STOCH) stochLEDs(L);
     else if (mode == MODE_CLOCK) { if (dlyPage) delayLEDs(L); else { clockLEDs(L); L[15] = 9; } }
     else tapeLEDs(L);
+    if (mode == MODE_CLOCK && dlyPage) return;
+    for (int v = 0; v < NV; v++) if (!vc[v].on)                  // lane off: its two rows dark (STOCH: left half only)
+        for (int y = 2 * v; y < 2 * v + 2; y++) for (int x = 0; x < (mode == MODE_STOCH ? 8 : 16); x++)
+            if (!(mode == MODE_CLOCK && x == 15 && y == 0)) L[y * 16 + x] = 0;
 }
 
 } // namespace bxl

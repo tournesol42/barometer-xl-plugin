@@ -105,6 +105,7 @@ struct VoiceCtl {
     double recHoldAt = -1, clearAt = -1;            // pending hold timers (ms clock), −1 = none
     Gest gs;
     // STOCHASTIC
+    bool on = true;                                   // lane on (off = bypassed: hidden, not processed, tape kept)
     bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
     CkState ck;
     TrigSeq trig;
@@ -120,6 +121,7 @@ public:
     // ---- from the UI / grid (already dequeued onto the audio thread) ----
     void userAction(int v, Action a);
     void togglePlay(int v);
+    void laneOn(int v, bool on);                     // LANES tile: off stops the lane and ignores its keys, grid, MIDI
     void recDown(int v); void recUp(int v);          // short press = toggle, hold 2 s = threshold arm
     void clearDown(int v); void clearUp(int v);      // hold 1 s = clear tape
     void toggleEnv(int v);
@@ -127,6 +129,7 @@ public:
     void cycleDiv(int v, int d);
     void setParam(int v, int id, double val);
     void setLoop(int v, double s, double e, bool keepHome = false);
+    void setLoopSnap(int v, double s, double e);     // Shift+drag: CLOCK → 1/4 steps
     void setQuant(bool on);
     void clearTape(int v);
     void setMode(Mode m);

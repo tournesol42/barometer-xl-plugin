@@ -16,6 +16,8 @@ int main() {
       t += B; p.processBlock(buf, midi); if (head.playing) head.ppq += B / sr * head.bpm / 60; pk = std::max(pk, buf.getMagnitude(0, B)); } return pk; };
   auto cmd = [&](int v, int type, double a = 0, double b = 0) { p.push({ v, type, a, b }); };
   p.push({ 0, C_MON, 0, 0 });                                        // monitor off: measure tape output only
+  run(0.02); { const auto u0 = p.readUi(); check(u0.v[0].on && !u0.v[1].on && !u0.v[2].on && !u0.v[3].on, "new instance: lane 1 on, lanes 2-4 off"); }
+  for (int v = 1; v < 4; v++) cmd(v, C_LANE_ON, 1);                  // the tests below use all four lanes
   // ── GRID via serialosc (fake serialosc from tests/fake_serialosc.py, if it is running) ──
   if (std::getenv("BXL_GRID_TEST")) {
     for (int i = 0; i < 70; i++) { juce::MessageManager::getInstance()->runDispatchLoopUntil(40); run(0.04); }   // message loop for OSC + LED timer
@@ -237,6 +239,29 @@ int main() {
     juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); for (int i = 0; i < 5; i++) { b2.clear(); r.processBlock(b2, m2); }
     const auto ur = r.readUi();
     check((uh.v[0].hr[0] != base || uh.v[0].hr[1] != base) && std::abs(ur.v[0].hr[0] - base) < 1e-9 && std::abs(ur.v[0].hr[1] - base) < 1e-9, "CLOCK set reopens at its base speed (not HALF / PITCH L/R)");
+    cmd(0, C_MODE, 0); run(0.05); }
+  // ── LANES: off = stopped, silent, keys ignored, tape kept ──
+  { if (!p.readUi().v[1].playing) cmd(1, C_PLAY_TOGGLE); run(0.3); auto ua = p.readUi(); const double tp = ua.v[1].tapePk; const bool wasPlaying = ua.v[1].playing;
+    cmd(1, C_LANE_ON, 0); run(0.3); const auto f0 = p.readUi().v[1].flash[1];
+    cmd(1, C_ACTION, 'R'); cmd(1, C_PLAY_TOGGLE); run(0.2); auto ub = p.readUi();
+    check(wasPlaying && !ub.v[1].on && !ub.v[1].playing && ub.v[1].out < 1e-4 && ub.v[1].flash[1] == f0, "lane off: stopped, silent, keys ignored");
+    cmd(1, C_LANE_ON, 1); run(0.2); cmd(1, C_PLAY_TOGGLE); run(0.3); auto uc = p.readUi();
+    check(uc.v[1].on && uc.v[1].playing && uc.v[1].out > 0.05 && std::abs(uc.v[1].tapePk - tp) < 1e-6, "lane on again: tape kept, plays");
+    cmd(3, C_LANE_ON, 0); run(0.05);
+    juce::MemoryBlock m5; p.getStateInformation(m5); BarometerProcessor r; r.setPlayConfigDetails(2, 2, sr, B); r.prepareToPlay(sr, B); r.setStateInformation(m5.getData(), (int)m5.getSize());
+    juce::MidiBuffer m2; juce::AudioBuffer<float> b2(2, B); b2.clear(); r.processBlock(b2, m2); const auto ur = r.readUi();
+    check(ur.v[0].on && ur.v[1].on && ur.v[2].on && !ur.v[3].on, "which lanes are on is saved with the set");
+    cmd(3, C_LANE_ON, 1); run(0.05); }
+  // ── Shift+drag: CLOCK snaps loop points to 1/4 steps; TAPE does not ──
+  { const double beat = 60.0 / head.bpm;
+    cmd(2, C_SETLOOP, 0, 2); cmd(2, C_SETLOOP_SNAP, 0.13, 1.37); run(0.05); auto ua = p.readUi();
+    check(std::abs(ua.v[2].loopS - 0.13) < 1e-9, "TAPE: Shift+drag not snapped");
+    cmd(0, C_MODE, 2); run(0.05); cmd(2, C_SETLOOP, 0, 2); cmd(2, C_SETLOOP_SNAP, 0.13 + beat, 1.37 + 2 * beat); run(0.05); auto ub = p.readUi();
+    const double qs = ub.v[2].loopS / beat, qe = ub.v[2].loopE / beat;
+    std::printf("      snap: beat %.4f s, loop %.4f..%.4f s (%.3f..%.3f beats)\n", beat, ub.v[2].loopS, ub.v[2].loopE, qs, qe);
+    check(std::abs(qs - std::round(qs)) < 1e-6 && std::abs(qe - std::round(qe)) < 1e-6 && std::round(qs) == 1, "CLOCK: Shift+drag → both points on 1/4 steps");
+    cmd(2, C_SETLOOP_SNAP, 0.5 * beat + 0.01, 0.6 * beat); run(0.05); auto uc = p.readUi();
+    check(uc.v[2].loopE - uc.v[2].loopS > beat - 1e-6, "CLOCK: snapped loop is at least 1/4 long");
     cmd(0, C_MODE, 0); run(0.05); }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);

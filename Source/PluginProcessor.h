@@ -37,7 +37,9 @@ enum CmdType {
     C_GRID_KEY,        /* a = x, b = y, voice = down */
     C_CLR_NOW, C_DLY_GREC_RAW,
     C_TAPE_LOADED      /* voice: its tape was filled from the saved set */,
-    C_TRIG             /* voice 0–3 or 4 = delay; a = field (0 on, 1 dir, 2 ch), b = value */ };
+    C_TRIG             /* voice 0–3 or 4 = delay; a = field (0 on, 1 dir, 2 ch), b = value */,
+    C_SETLOOP_SNAP     /* as C_SETLOOP; CLOCK snaps both points to 1/4 steps (Shift+drag) */,
+    C_LANE_ON          /* voice: a = 1 on / 0 off (bypassed) */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -45,7 +47,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig;
+    bxl::TrigSeq trig; bool on;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
@@ -101,6 +103,7 @@ private:
     // tapes saved with the set (24-bit FLAC, only the written part); decoded off the audio thread, kept until the engine exists
     struct PendingTape { juce::AudioBuffer<float> audio, tail; double sr = 0; };
     std::array<std::unique_ptr<PendingTape>, bxl::NV> pendingTapes;
+    std::array<int, bxl::NV> offSmp{};                   // samples since a lane was switched off
     void applyPendingTapes();
 public:
     const std::vector<float>* tapeData(int v, int h) { return voices[v] ? &voices[v]->tape(h) : nullptr; }   // tests
@@ -117,6 +120,8 @@ private:
     // the MIDI input the command sequencers listen to (device name; empty = every input)
     juce::SpinLock trigInLock; juce::String trigIn; bool trigInSet = false;
 public:
+    int editorH = 0;                                     // last height the UI asked for (not saved)
+    int lanesOn() { const auto u = peekUi(); int n = 0; for (const auto& v : u.v) n += v.on ? 1 : 0; return std::max(1, n); }
     void setTrigInput(const juce::String& name) { const juce::SpinLock::ScopedLockType lk(trigInLock); trigIn = name; trigInSet = true; }
     juce::String getTrigInput() { const juce::SpinLock::ScopedLockType lk(trigInLock); return trigIn; }
     juce::StringArray midiInputNames() const { juce::StringArray a; for (const auto& d : juce::MidiInput::getAvailableDevices()) a.add(d.name); return a; }

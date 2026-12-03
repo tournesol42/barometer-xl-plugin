@@ -46,7 +46,7 @@ var capture(const bxl::Controller& c, bool monOn, double monLvl) {
         { // CLOCK: save the base speed, not the speed HALF/DBL or PITCH L/R happen to give right now (CLOCK resets those on load)
             const double r0 = vo.ck.r0;
             if (c.mode == bxl::MODE_CLOCK) x->setProperty("hr", juce::Array<var>{ r0, r0 }); else x->setProperty("hr", arr(vo.hr, 2)); } x->setProperty("bpos", vo.bpos); x->setProperty("div", vo.div); x->setProperty("envOn", vo.envOn);
-        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig));
+        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig)); x->setProperty("on", vo.on);
         auto ck = obj(); ck->setProperty("nv", vo.ck.nv); ck->setProperty("dot", vo.ck.dot); ck->setProperty("tri", vo.ck.tri);
         ck->setProperty("qi", vo.ck.qi); ck->setProperty("glide", vo.ck.glide); x->setProperty("ck", var(ck.get()));
         auto g = obj(); const auto& gs = vo.gs;
@@ -96,6 +96,7 @@ void apply(bxl::Controller& c, const var& st, bool& monOn, double& monLvl) {
             getArr(x["home"], vo.home, 2); vo.loopBars = x.getProperty("loopBars", 0); vo.homeBars = x.getProperty("homeBars", 0);
             getArr(x["hr"], vo.hr, 2); vo.bpos = x.getProperty("bpos", 3); vo.div = juce::jlimit(0, 5, (int)x.getProperty("div", 1));
             trigPut(x["trig"], vo.trig);
+            vo.on = x.getProperty("on", true);                  // sets from before lanes could be switched off: all on
             vo.envOn = x.getProperty("envOn", false); vo.armed = x.getProperty("armed", true); vo.pressure = juce::jlimit(0, 4, (int)x.getProperty("pressure", 2));
             const var& ck = x["ck"];
             if (ck.isObject()) { vo.ck.nv = juce::jlimit(0, 5, (int)ck["nv"]); vo.ck.dot = ck["dot"]; vo.ck.tri = ck["tri"]; vo.ck.qi = juce::jlimit(0, 6, (int)ck["qi"]); vo.ck.glide = juce::jlimit(0, 2, (int)ck["glide"]); }
