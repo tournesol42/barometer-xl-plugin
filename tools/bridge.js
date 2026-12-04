@@ -220,7 +220,7 @@ function trigStatus(s) {
 ensureSeqUI();
 
 // ── LANES: switch lanes on/off (off = hidden, not processed, tape kept); the window follows the content ──
-const LANE_ON = [true, false, false, false];
+const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0];
 (function () {
   const st = document.createElement('style');
   st.textContent = '#lanes-row .pill { min-width: 26px; padding-left: 8px; padding-right: 8px; } .lane.off { display: none; } body { align-items: flex-start; }';
@@ -256,7 +256,7 @@ function reportSize() {                                             // the plugi
 function laneStatus(s) {
   if (s.voices) {
     let changed = false;
-    s.voices.forEach((x, v) => { if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
+    s.voices.forEach((x, v) => { if (x.beat !== undefined) BEAT[v] = x.beat; if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
     if (changed || !document.getElementById('lanes-row')) showLanes();
   }
   reportSize();
@@ -267,9 +267,15 @@ let SHIFT = false;
 ['pointerdown', 'pointermove', 'pointerup'].forEach(t => window.addEventListener(t, e => { SHIFT = e.shiftKey; }, true));
 window.addEventListener('keydown', e => { if (e.key === 'Shift') SHIFT = true; }, true);
 window.addEventListener('keyup', e => { if (e.key === 'Shift') SHIFT = false; }, true);
+// magnetic: the bracket moves freely and sticks only within 10 px of a 1/4 line (beat = the lane's tape seconds per 1/4)
 { const plainSetLoop = setLoop;
   setLoop = (vo, s, e, keepHome) => {
-    if (SHIFT && S.mode === 'clock' && !keepHome) { vo.loopBars = 0; tx('C_SETLOOP_SNAP', vo.v, s, e); return; }   // status brings back the snapped points
+    if (SHIFT && S.mode === 'clock' && !keepHome && BEAT[vo.v] > 0) {
+      const cv = document.getElementById('w' + vo.v), w = cv ? cv.getBoundingClientRect().width : 0;
+      const zone = w > 0 ? 10 * vo.view / w : 0, b = BEAT[vo.v];
+      const mag = x => { const g = Math.round(x / b) * b; return Math.abs(x - g) <= zone ? g : x; };
+      s = mag(s); e = mag(e);
+    }
     plainSetLoop(vo, s, e, keepHome);
   }; }
 showLanes();

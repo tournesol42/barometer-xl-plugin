@@ -47,7 +47,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig; bool on;
+    bxl::TrigSeq trig; bool on; double beat;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 

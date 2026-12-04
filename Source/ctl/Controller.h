@@ -129,7 +129,8 @@ public:
     void cycleDiv(int v, int d);
     void setParam(int v, int id, double val);
     void setLoop(int v, double s, double e, bool keepHome = false);
-    void setLoopSnap(int v, double s, double e);     // Shift+drag: CLOCK → 1/4 steps
+    void setLoopSnap(int v, double s, double e);
+    double beatSec(int v) { return tpt(vc[v]) * PPQN; }    // tape seconds per 1/4 (Shift-drag magnet in the UI)     // Shift+drag: CLOCK → 1/4 steps
     void setQuant(bool on);
     void clearTape(int v);
     void setMode(Mode m);

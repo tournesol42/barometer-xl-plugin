@@ -118,6 +118,13 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   = the lane's tape seconds per beat). Snapped loop ≥ 1/4. Other modes: unchanged.
 - Smoke: 90 checks. Standalone (WebKit) checked: one lane, window shrinks.
 
+- Fix (2026-12-04 morning, Tommy: "lane 2 lights on the grid but not in the plugin; pressing again does not turn it
+  off"): the editor never sent the lanes' on state, so the page kept its default (lane 1 only). The Playwright mock
+  sent the field, hiding the bug → new tests/check_status_keys.py (also a CI step): every status field the bridge
+  reads must be sent by PluginEditor.cpp.
+- Shift+drag in CLOCK is now magnetic (Tommy: "you don't see the points move"): the bracket follows the mouse and
+  sticks within 10 px of a 1/4 line; done in the page with the lane's beat (status "beat" = tape seconds per 1/4).
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.
