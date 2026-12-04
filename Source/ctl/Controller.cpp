@@ -91,7 +91,12 @@ void Controller::randomLoop(VoiceCtl& vo) {
         setLoop(vo.v, s, s + minLen + rnd() * (he - s - minLen), true);
     }
 }
-void Controller::setRates(VoiceCtl& vo, double l, double r) { vo.hr[0] = l; vo.hr[1] = r; eng(vo).setRate(-1, l, r); }
+void Controller::setRates(VoiceCtl& vo, double l, double r) { vo.hr[0] = l; vo.hr[1] = r; const double m = octMul(vo); eng(vo).setRate(-1, l * m, r * m); }   // hr: before OCT
+void Controller::setOct(int v, int oct) {
+    VoiceCtl& vo = vc[v]; oct = std::max(-2, std::min(2, oct)); if (vo.oct == oct) return;
+    vo.oct = oct; setRates(vo, vo.hr[0], vo.hr[1]);
+    if (mode == MODE_CLOCK && clockOn()) ckJump(vo);         // CLOCK: back on the locked timeline at the new speed
+}
 void Controller::setPlaying(VoiceCtl& vo, bool on) { vo.playing = on; eng(vo).param(TapeVoice::P::playing, on); }
 
 // ───────── actions ─────────
@@ -165,15 +170,19 @@ void Controller::laneOn(int v, bool on) {
     }
     vo.on = on;
 }
-void Controller::setRec(VoiceCtl& vo, bool on) { vo.rec = on; if (on) vo.tapeEmpty = false; eng(vo).param(TapeVoice::P::rec, on); }
+void Controller::setRec(VoiceCtl& vo, bool on) {
+    const bool fresh = on && vo.tapeEmpty;                   // empty tape: nothing to click against → record at full level at once
+    vo.rec = on; if (on) vo.tapeEmpty = false; eng(vo).param(TapeVoice::P::rec, on);
+    if (fresh) eng(vo).recNow();
+}
 // FREE: REC toggles immediately. QUANT (clock running): punch in/out on the next bar line; pressing again while
 // armed cancels. The first take on an empty tape sets the loop to its length in (nearest) whole bars.
 void Controller::toggleRec(VoiceCtl& vo) {
     if (clockAlive()) {
         if (vo.rec && vo.firstTake && vo.recArm == ARM_NONE) {
-            const int t = tick, bars = std::max(1, (int)std::lround((double)(t - vo.takeStartT) / BAR)), end = vo.takeStartT + bars * BAR;
-            if (end <= t) finishTake(vo, t);
-            else { vo.recArm = ARM_STOP; vo.hasStopAt = true; vo.stopAtT = end; }
+            const int el = vo.takeTicks + 1, bars = std::max(1, (int)std::lround((double)el / BAR));   // ticks played (to the next tick)
+            if (bars * BAR <= el) { vo.takeTicks = el; finishTake(vo, tick); }
+            else { vo.recArm = ARM_STOP; vo.hasStopAt = true; vo.stopAtT = bars * BAR; }     // stopAtT: in played ticks
             return;
         }
         if (vo.recArm == ARM_STOP) vo.hasStopAt = false;
@@ -206,7 +215,7 @@ void Controller::armThr(VoiceCtl& vo) {
 void Controller::onThrHit(int v, double pre) {
     VoiceCtl& vo = vc[v];
     vo.thrArmed = false; vo.rec = true; vo.playing = true; vo.tapeEmpty = false;
-    if (vo.thrFirst) { vo.firstTake = true; vo.takeRate = std::fabs(vo.hr[0]); vo.takeStartMs = nowMs - pre * 1000; vo.takeStartT = tick; }
+    if (vo.thrFirst) { vo.firstTake = true; vo.takeRate = std::fabs(vo.hr[0]) * octMul(vo); vo.takeStartMs = nowMs - pre * 1000; vo.takeStartT = tick; vo.takeTicks = 0; }
     vo.thrFirst = false;
 }
 void Controller::barRec(VoiceCtl& vo, int t) {   // on every bar line
@@ -215,11 +224,11 @@ void Controller::barRec(VoiceCtl& vo, int t) {   // on every bar line
         vo.firstTake = vo.tapeEmpty;
         if (vo.firstTake) {
             if (vo.hr[0] < 0 || vo.hr[1] < 0) setRates(vo, std::fabs(vo.hr[0]), std::fabs(vo.hr[1]));
-            vo.takeRate = std::fabs(vo.hr[0]);
+            vo.takeRate = std::fabs(vo.hr[0]) * octMul(vo);
             setLoop(vo.v, 0, MAX_LOOP);
-            eng(vo).reset(0, 0);
+            eng(vo).reset(0, 0, true);                        // empty tape: no crossfade, the take starts at full level
             if (!vo.playing) setPlaying(vo, true);
-            vo.takeStartMs = nowMs; vo.takeStartT = t;
+            vo.takeStartMs = nowMs; vo.takeStartT = t; vo.takeTicks = 0;
         }
         setRec(vo, true);
     } else finishTake(vo, t);
@@ -229,7 +238,7 @@ void Controller::finishTake(VoiceCtl& vo, int t) {
     setRec(vo, false);
     if (!vo.firstTake) return;
     vo.firstTake = false;
-    const int ticks = std::max(1, t - vo.takeStartT);
+    (void)t; const int ticks = std::max(1, vo.takeTicks);
     const int bars = std::max(1, (int)std::lround((double)ticks / BAR));
     // plugin: the host tempo is exact, so the loop is exactly `bars` bars long (the browser had to measure it)
     const double secs = hostPlaying && bpm > 0 ? (double)bars * BAR / PPQN * 60 / bpm * vo.takeRate
@@ -335,11 +344,13 @@ void Controller::update(double now) {
 void Controller::clockTick(int t) {
     tick = t;
     if (!hostPlaying) { tick = t + 1; return; }
+    for (auto& vo : vc) if (vo.firstTake && vo.rec) vo.takeTicks++;
     if (t % BAR == 0) for (auto& vo : vc) barRec(vo, t);
-    for (auto& vo : vc) if (vo.hasStopAt && t >= vo.stopAtT) { vo.hasStopAt = false; vo.recArm = ARM_NONE; finishTake(vo, t); }
+    for (auto& vo : vc) if (vo.hasStopAt && vo.takeTicks >= vo.stopAtT) { vo.hasStopAt = false; vo.recArm = ARM_NONE; finishTake(vo, t); }
     stochTick(t);
     clockModeTick(t);
     dlyTick(t);
+    for (auto& vo : vc) if (vo.trigPend && t % DIVS[vo.div].t == 0) { vo.trigPend = false; stochTrig(vo); }
     for (auto& vo : vc) {
         if (vo.nq && t % DIVS[vo.div].t == 0) {
             const int n = vo.nq; vo.nq = 0;
@@ -464,7 +475,7 @@ void Controller::applyStep(VoiceCtl& vo, const Step& st) {
             vo.micro = true; e.micro(true, true, anchor, size); vo.seqTmp.micro = true; break; }
         case ST_SHARDS: {
             GrainCmd g; g.on = true; g.shards = true; g.density = 1 + rnd() * 7; g.size = 0.005 + rnd() * 0.015; g.spray = 0;
-            const double r1 = pick(), r2 = pick(), r3 = pick(); g.rates = { r1, r2, r3 }; g.rev = 0;
+            const double om = octMul(vo), r1 = pick() * om, r2 = pick() * om, r3 = pick() * om; g.rates = { r1, r2, r3 }; g.rev = 0;
             const int sv = rndi(4); g.hasSieve = true; g.sieveLo = SIEVES[sv][0]; g.sieveHi = SIEVES[sv][1];
             e.grain(g); vo.seqTmp.grain = true; break; }
         case ST_RES: {                                 // RESONANCE: freeze the spectrum at head L
@@ -512,16 +523,20 @@ void Controller::stochUpdate() {
         if (p.latched) { act[na][0] = c; act[na++][1] = 1; }
         if (p.fading) { const double k = 1 - (nowMs - p.ft0) / 3000; if (k <= 0) p.fading = false; else { act[na][0] = c; act[na++][1] = p.fs * k; } }
     }
-    if (!na) return;
     for (auto& vo : vc) {
-        if (!vo.armed || vo.seq.active) continue;      // one sequence at a time per voice: holding chains them
-        double lam = 0; for (int i = 0; i < na; i++) lam += act[i][1] * (0.6 + 0.9 * ((int)act[i][0] % 8) / 7.0);
+        const bool own = vo.trigCell >= 0 && vo.on;              // the lane's STOCH sequencer holds a cell for it alone
+        if (vo.seq.active || !vo.on || (!(vo.armed && na) && !own)) continue;      // one sequence at a time per voice: holding chains them
+        double cells[193][2]; int nc = 0;
+        if (vo.armed) for (int i = 0; i < na; i++) { cells[nc][0] = act[i][0]; cells[nc++][1] = act[i][1]; }
+        if (own) { cells[nc][0] = vo.trigCell; cells[nc++][1] = std::min(1.0, 0.3 + (nowMs - vo.trigCellT0) / 2500); }
+        double lam = 0; for (int i = 0; i < nc; i++) lam += cells[i][1] * (0.6 + 0.9 * ((int)cells[i][0] % 8) / 7.0);
         lam *= PRESSURE[vo.pressure];
         if (rnd() < 1 - std::exp(-lam * 0.05)) {
-            double tot = 0; for (int i = 0; i < na; i++) tot += act[i][1];
-            double r = rnd() * tot; int cell = (int)act[0][0];
-            for (int i = 0; i < na; i++) { r -= act[i][1]; if (r <= 0) { cell = (int)act[i][0]; break; } }
-            launch(vo, cell);
+            double tot = 0; for (int i = 0; i < nc; i++) tot += cells[i][1];
+            double r = rnd() * tot; int cell = (int)cells[0][0];
+            for (int i = 0; i < nc; i++) { r -= cells[i][1]; if (r <= 0) { cell = (int)cells[i][0]; break; } }
+            if (vo.armed) launch(vo, cell);
+            else { if (!vo.seq.active) { vo.seqBase[0] = vo.hr[0]; vo.seqBase[1] = vo.hr[1]; vo.hasSeqBase = true; } makeSequence(cell, vo, vo.seq); pg[cell].flashAt = nowMs; if (!vo.seq.quant) nextStep(vo); }
         }
     }
 }
@@ -554,6 +569,8 @@ void Controller::setMode(Mode m) {
     const Mode was = mode;
     mode = m;
     if (m == MODE_CLOCK && was != MODE_CLOCK) enterClock();
+    for (auto& vo : vc) eng(vo).param(TapeVoice::P::sharp, m == MODE_CLOCK ? 1 : 0);   // CLOCK: jumps keep their transients
+    if (m != was) for (auto& vo : vc) if (vo.trig.held || vo.trigCell >= 0 || vo.trigPend) { if (vo.trig.heldClock && was != MODE_CLOCK) vo.trig.heldClock = false; trigRelease(vo); }
     if (delay) { delay->engine(otOn()); otSend(); }
     for (auto& p : pg) { p.held = p.latched = p.fading = false; }
     if (m != MODE_STOCH) for (auto& vo : vc) if (vo.seq.active) settle(vo);
@@ -590,7 +607,7 @@ double Controller::tpt(const VoiceCtl& vo) const {
 double Controller::lockedPos(const VoiceCtl& vo, int h) const {
     const auto& c = vo.ck; const double s0 = vo.loopS, L = vo.loopE - vo.loopS;
     if (!clockOn()) return voices[vo.v]->status.phase[h];
-    double x = (tickPos + c.rotT) * tpt(vo) * c.r0 * c.pv[h];   // an octave channel runs at ×2 / ×0.5
+    double x = (tickPos + c.rotT) * tpt(vo) * c.r0 * c.pv[h] * octMul(vo);   // an octave channel runs at ×2 / ×0.5; OCT likewise
     x = std::fmod(std::fmod(x, L) + L, L);
     return s0 + x;
 }
@@ -683,7 +700,7 @@ void Controller::clockRun(VoiceCtl& vo, char k, bool down) {
         case 'V': { const double f = HALF_F[c.half]; setRates(vo, -c.r0 * f * c.pv[0], -c.r0 * f * c.pv[1]); ckAfter(vo, nvTicks(vo), CK_V_RETURN); break; }
         case 'O':                                    // loop roll: 1 bar → ½ → ¼ → ⅛ while held, one step per beat
             if (down) {
-                const double barT = BAR * tpt(vo) * std::fabs(c.r0), len0 = std::min(barT, L);
+                const double barT = BAR * tpt(vo) * std::fabs(c.r0) * octMul(vo), len0 = std::min(barT, L);
                 const double a = s0 + std::floor((lockedPos(vo) - s0) / len0) * len0;
                 c.roll = true; c.rollA = a; c.rollLen = len0; c.rollStage = 0;
                 e.loop(a, std::min(e0, a + len0));
@@ -694,7 +711,7 @@ void Controller::clockRun(VoiceCtl& vo, char k, bool down) {
         case 'Z':                                    // freeze a cloud at the playhead, step it forward one 1/16 every note value
             if (down) {
                 c.freezeOn = true;
-                GrainCmd g; g.on = true; g.freeze = true; g.density = 70; g.size = 0.12; g.spray = 0.02; g.rates = { 1 }; g.rev = 0; g.width = 0.8; g.detune = 4;
+                GrainCmd g; g.on = true; g.freeze = true; g.density = 70; g.size = 0.12; g.spray = 0.02; g.rates = { octMul(vo) }; g.rev = 0; g.width = 0.8; g.detune = 4;
                 e.grain(g); ckAfter(vo, nvTicks(vo), CK_Z_SCAN);
             } else { c.freezeOn = false; GrainCmd g; g.on = false; e.grain(g); }
             break;
@@ -744,7 +761,7 @@ void Controller::clockModeTick(int t) {
             if (nt >= 3 && BAR % nt == 0 && t % nt == 0) {
                 const int n = BAR / nt, i = (t % BAR) / nt;
                 if (i == 0 || c.permN != n) { c.permN = n; for (int j = 0; j < n; j++) c.perm[j] = j; for (int j = n - 1; j > 0; j--) { const int r = rndi(j + 1); std::swap(c.perm[j], c.perm[r]); } }
-                const double sl = nt * tpt(vo) * std::fabs(c.r0), L = vo.loopE - vo.loopS;
+                const double sl = nt * tpt(vo) * std::fabs(c.r0) * octMul(vo), L = vo.loopE - vo.loopS;
                 const double barStart = lockedPos(vo) - i * sl;
                 double pos = barStart + c.perm[i] * sl; pos = vo.loopS + std::fmod(std::fmod(pos - vo.loopS, L) + L, L);
                 ckJump(vo, true, pos);
@@ -824,6 +841,11 @@ static int trigStep(TrigSeq& t, int n, int r) {             // next index in 0..
 void Controller::midiNote(int ch, bool on) {
     for (auto& vo : vc) {
         auto& t = vo.trig; if (!t.on || t.ch != ch || !vo.on) continue;
+        if (mode == MODE_STOCH) {                           // STOCH: a trigger holds until the next one (note off ignored)
+            if (!on) continue;
+            if (clockAlive()) vo.trigPend = true; else stochTrig(vo);
+            continue;
+        }
         if (t.held) {                                       // release the previous command (holds follow the gate)
             if (t.heldClock) clockKey(vo.v, t.held, false); else { Action a; a.k = t.held; a.up = true; userAction(vo.v, a); }
             t.held = 0;
@@ -851,14 +873,35 @@ void Controller::midiNote(int ch, bool on) {
         }
     }
 }
+void Controller::trigRelease(VoiceCtl& vo) {
+    auto& t = vo.trig;
+    if (t.held) { if (t.heldClock) clockKey(vo.v, t.held, false); else { Action a; a.k = t.held; a.up = true; doAction(vo, a); } t.held = 0; }
+    vo.trigCell = -1; vo.trigPend = false;
+}
+void Controller::stochTrig(VoiceCtl& vo) {
+    if (!vo.on) return;
+    trigRelease(vo);
+    // 1) the playhead: a random 1/8 (Live's grid, counted from the tape start) inside the loop
+    const double e8 = tpt(vo) * PPQN / 2;
+    const long long k0 = (long long)std::ceil(vo.loopS / e8 - 1e-9), k1 = (long long)std::ceil(vo.loopE / e8 - 1e-9) - 1;
+    const double p = k1 >= k0 ? (double)(k0 + rndi((int)(k1 - k0 + 1))) * e8 : vo.loopS;
+    eng(vo).jump(-1, p, p);
+    // 2) a random TAPE command, as if pressed (holds S/E until the next trigger)
+    const int ci = rndi(NUM_COMMANDS); Action a; a.k = COMMAND_KEYS[ci];
+    gestLog(vo, a); doAction(vo, a);
+    vo.trig.held = a.k; vo.trig.heldClock = false; vo.trig.pos = ci; vo.trig.fired++;
+    // 3) a random playground cell on this lane only, held until the next trigger (holding keeps launching, stronger over time)
+    const int cell = rndi(64);
+    if (!vo.seq.active) { vo.seqBase[0] = vo.hr[0]; vo.seqBase[1] = vo.hr[1]; vo.hasSeqBase = true; }
+    makeSequence(cell, vo, vo.seq); pg[cell].flashAt = nowMs;
+    nextStep(vo);                                           // starts now (on the DIV tick when QUANT), right after the jump
+    vo.trigCell = cell; vo.trigCellT0 = nowMs;
+}
 void Controller::trigSet(int v, int field, int val) {
     TrigSeq& t = v == 4 ? dtrig : vc[std::max(0, std::min(3, v))].trig;
     if (field == 0) {
         t.on = val != 0;
-        if (!t.on && t.held && v < 4) {                    // switched off mid-gate: release the held command
-            if (t.heldClock) clockKey(v, t.held, false); else { Action a; a.k = t.held; a.up = true; userAction(v, a); }
-            t.held = 0;
-        }
+        if (!t.on && v < 4) trigRelease(vc[v]);           // switched off: let go of what it holds
     }
     else if (field == 1) t.dir = std::max(0, std::min(2, val));
     else if (field == 2) t.ch = std::max(0, std::min(15, val));
@@ -882,6 +925,7 @@ void Controller::pushAll() {
         sendLoop(vo); setRates(vo, vo.hr[0], vo.hr[1]);
         eng(vo).param(TapeVoice::P::envOn, vo.envOn);
         if (mode == MODE_CLOCK) { eng(vo).param(TapeVoice::P::fade, 0.006); eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo)); }
+        eng(vo).param(TapeVoice::P::sharp, mode == MODE_CLOCK ? 1 : 0);
     }
     dlySendAll();
 }

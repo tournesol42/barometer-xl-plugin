@@ -183,6 +183,9 @@ function ensureSeqUI() {
     const div = document.getElementById('div' + vo.v); if (!div || document.getElementById('seq' + vo.v)) return;
     let after = div;
     seqButtons(vo.v, (txt, id, tip) => { const b = document.createElement('span'); b.className = 'divbtn seqb'; b.id = id; b.title = tip; b.textContent = txt; after.after(b); after = b; return b; });
+    const oc = document.createElement('span'); oc.className = 'divbtn seqb'; oc.id = 'oct' + vo.v; oc.textContent = 'OCT 0';
+    oc.title = 'Octave for everything on this lane, -2 … +2 (click +1, Shift+click -1)'; after.after(oc);
+    oc.addEventListener('pointerdown', e => { e.stopPropagation(); const o = OCT[vo.v] + (e.shiftKey ? -1 : 1); if (o >= -2 && o <= 2) tx('C_OCT', vo.v, o); });
   });
   const grec = document.getElementById('dgrec');
   if (grec && !document.getElementById('dseq'))
@@ -220,7 +223,7 @@ function trigStatus(s) {
 ensureSeqUI();
 
 // ── LANES: switch lanes on/off (off = hidden, not processed, tape kept); the window follows the content ──
-const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0];
+const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0], OCT = [0, 0, 0, 0];
 (function () {
   const st = document.createElement('style');
   st.textContent = '#lanes-row .pill { min-width: 26px; padding-left: 8px; padding-right: 8px; } .lane.off { display: none; } body { align-items: flex-start; }';
@@ -256,10 +259,12 @@ function reportSize() {                                             // the plugi
 function laneStatus(s) {
   if (s.voices) {
     let changed = false;
-    s.voices.forEach((x, v) => { if (x.beat !== undefined) BEAT[v] = x.beat; if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
+    s.voices.forEach((x, v) => {
+      if (x.oct !== undefined) { OCT[v] = x.oct; const o = document.getElementById('oct' + v); if (o) { o.textContent = 'OCT ' + (x.oct > 0 ? '+' : '') + x.oct; o.classList.toggle('on', x.oct !== 0); } }
+      if (x.beat !== undefined) BEAT[v] = x.beat; if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
     if (changed || !document.getElementById('lanes-row')) showLanes();
   }
-  reportSize();
+  reportSize(); showBeatLines();
 }
 
 // ── Shift+drag on the loop brackets: in CLOCK both points snap to 1/4 steps (done in the engine) ──
@@ -267,15 +272,42 @@ let SHIFT = false;
 ['pointerdown', 'pointermove', 'pointerup'].forEach(t => window.addEventListener(t, e => { SHIFT = e.shiftKey; }, true));
 window.addEventListener('keydown', e => { if (e.key === 'Shift') SHIFT = true; }, true);
 window.addEventListener('keyup', e => { if (e.key === 'Shift') SHIFT = false; }, true);
-// magnetic: the bracket moves freely and sticks only within 10 px of a 1/4 line (beat = the lane's tape seconds per 1/4)
+// magnetic: the bracket moves freely and sticks near a 1/4 line (beat = the lane's tape seconds per 1/4). Once stuck it
+// holds until the mouse is 16 px away, so it is easy to feel. While Shift is down in CLOCK the 1/4 lines are drawn.
+const STUCK = [{}, {}, {}, {}];
+function beatPx(vo) { const cv = document.getElementById('w' + vo.v), w = cv ? cv.getBoundingClientRect().width : 0; return w > 0 && BEAT[vo.v] > 0 ? BEAT[vo.v] / vo.view * w : 0; }
 { const plainSetLoop = setLoop;
   setLoop = (vo, s, e, keepHome) => {
     if (SHIFT && S.mode === 'clock' && !keepHome && BEAT[vo.v] > 0) {
       const cv = document.getElementById('w' + vo.v), w = cv ? cv.getBoundingClientRect().width : 0;
-      const zone = w > 0 ? 10 * vo.view / w : 0, b = BEAT[vo.v];
-      const mag = x => { const g = Math.round(x / b) * b; return Math.abs(x - g) <= zone ? g : x; };
-      s = mag(s); e = mag(e);
-    }
+      const pxS = w > 0 ? vo.view / w : 0, b = BEAT[vo.v], st = STUCK[vo.v];
+      const mag = (x, k) => {
+        const g = Math.round(x / b) * b;
+        if (st[k] !== undefined && Math.abs(x - st[k]) <= 16 * pxS) return st[k];   // stay stuck
+        if (Math.abs(x - g) <= 10 * pxS) { st[k] = g; return g; }                   // catch
+        delete st[k]; return x;
+      };
+      s = mag(s, 's'); e = mag(e, 'e');
+    } else STUCK[vo.v] = {};
     plainSetLoop(vo, s, e, keepHome);
   }; }
+(function () {
+  const st = document.createElement('style');
+  st.textContent = '.beatlines { position: absolute; pointer-events: none; display: none; z-index: 2; }';
+  document.head.appendChild(st);
+})();
+function showBeatLines() {
+  const on = SHIFT && S.mode === 'clock';
+  V.forEach(vo => {
+    const cv = document.getElementById('w' + vo.v); if (!cv) return;
+    let ov = document.getElementById('bl' + vo.v);
+    if (!ov) { ov = document.createElement('div'); ov.className = 'beatlines'; ov.id = 'bl' + vo.v; cv.parentElement.appendChild(ov); if (getComputedStyle(cv.parentElement).position === 'static') cv.parentElement.style.position = 'relative'; }
+    const px = beatPx(vo);
+    if (!on || px < 3 || !LANE_ON[vo.v]) { ov.style.display = 'none'; return; }
+    ov.style.left = cv.offsetLeft + 'px'; ov.style.top = cv.offsetTop + 'px'; ov.style.width = cv.offsetWidth + 'px'; ov.style.height = cv.offsetHeight + 'px';
+    ov.style.background = `repeating-linear-gradient(to right, rgba(217,58,46,0.35) 0, rgba(217,58,46,0.35) 1px, transparent 1px, transparent ${px}px)`;
+    ov.style.display = 'block';
+  });
+}
+['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup'].forEach(t => window.addEventListener(t, showBeatLines));
 showLanes();

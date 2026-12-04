@@ -263,6 +263,59 @@ int main() {
     cmd(2, C_SETLOOP_SNAP, 0.5 * beat + 0.01, 0.6 * beat); run(0.05); auto uc = p.readUi();
     check(uc.v[2].loopE - uc.v[2].loopS > beat - 1e-6, "CLOCK: snapped loop is at least 1/4 long");
     cmd(0, C_MODE, 0); run(0.05); }
+  // ── CLOCK first take: the first transient survives; the take ends even if Live's playhead jumps back; OCT; STOCH trigger ──
+  {
+    BarometerProcessor k; FakeHead hk; k.setPlayHead(&hk); k.setPlayConfigDetails(2, 2, sr, B); k.prepareToPlay(sr, B);
+    juce::AudioBuffer<float> kb(2, B); juce::MidiBuffer km; bool kick = true;
+    auto krun = [&](double secs) { for (int b = 0; b < (int)std::lround(secs * sr / B); b++) {
+        for (int i = 0; i < B; i++) {                                 // a 2 ms burst on every beat (the kick)
+          const double q = hk.ppq + (double)i / sr * hk.bpm / 60, f = q - std::floor(q);
+          const float v = kick && hk.playing && f < 0.002 * hk.bpm / 60 ? 0.9f : 0.f; kb.setSample(0, i, v); kb.setSample(1, i, v); }
+        k.processBlock(kb, km); if (hk.playing) hk.ppq += B / sr * hk.bpm / 60; } };
+    auto kc = [&](int v, int type, double a = 0, double b = 0) { k.push({ v, type, a, b }); };
+    kc(0, C_MON, 0); kc(0, C_MODE, 2); kc(0, C_QUANT, 1); hk.ppq = 0.5; hk.playing = true; krun(0.1);
+    kc(0, C_REC_DOWN); kc(0, C_REC_UP); krun(0.1);                    // armed: starts on the next bar (ppq 4)
+    while (hk.ppq < 4 + 4 * 1.6) krun(B / sr);                         // 1.6 bars into the take
+    kc(0, C_REC_DOWN); kc(0, C_REC_UP); krun(B / sr);                  // stop → scheduled at 2 bars (ppq 12)
+    const bool sched = k.readUi().v[0].rec;
+    hk.ppq = 4.0;                                                      // Live's loop brace: back to bar 2 before the stop point
+    krun(1.0);                                                         // 1 s = half a bar later: 2 bars played
+    const auto ua = k.readUi();
+    check(sched && !ua.v[0].rec && ua.v[0].loopBars == 2, "CLOCK first take ends after 2 played bars although Live jumped back");
+    const auto* tp = k.tapeData(0, 0); float first = 0, second = 0; const int beat = (int)(sr * 60 / hk.bpm);
+    for (int i = 0; i < 200; i++) { first = std::max(first, std::abs((*tp)[(size_t)i])); second = std::max(second, std::abs((*tp)[(size_t)(beat + i)])); }
+    std::printf("      kick on tape: first %.3f, second %.3f\n", first, second);
+    check(second > 0.3f && first > 0.9f * second, "the first kick is recorded as loud as the next ones");
+    // OCT: every speed ×2^oct
+    kc(0, C_MODE, 0); kc(0, C_QUANT, 0); hk.playing = false; krun(0.05);
+    if (!k.readUi().v[0].playing) kc(0, C_PLAY_TOGGLE);
+    kc(0, C_ACTION, 'F'); krun(0.3); const double r0 = k.readUi().v[0].rate2[0];
+    kc(0, C_OCT, 1); krun(0.3); const double r1 = k.readUi().v[0].rate2[0];
+    kc(0, C_OCT, -2); krun(0.3); const double r2 = k.readUi().v[0].rate2[0];
+    kc(0, C_ACTION, '-'); krun(0.3); const auto uo = k.readUi();
+    std::printf("      OCT: rate 0 → %.3f, +1 → %.3f, -2 → %.3f, then RATE DN → %.3f (hr %.3f)\n", r0, r1, r2, uo.v[0].rate2[0], uo.v[0].hr[0]);
+    check(std::abs(r0 - 1) < 0.01 && std::abs(r1 - 2) < 0.01 && std::abs(r2 - 0.25) < 0.01 && uo.v[0].hr[0] < 1 && std::abs(uo.v[0].rate2[0] - uo.v[0].hr[0] * 0.25) < 0.01,
+          "OCT scales every speed; commands keep working on top");
+    kc(0, C_OCT, 0); krun(0.1);
+    // STOCH + SEQ: each trigger = jump + command + a cell on this lane only, held until the next trigger
+    kc(1, C_LANE_ON, 1); kc(0, C_MODE, 1); kc(0, C_TRIG, 0, 1); krun(0.1);
+    if (!k.readUi().v[1].playing) kc(1, C_PLAY_TOGGLE);
+    auto knote = [&](bool on) { k.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(1, 60)); };
+    const auto f0 = k.readUi().v[0].trig.fired;
+    knote(true); krun(B / sr); const auto us = k.readUi();
+    knote(false); krun(0.05); const auto us2 = k.readUi();
+    check(us.v[0].trig.fired == f0 + 1 && us.v[0].seqActive && !us.v[1].seqActive && us2.v[0].trig.held != 0,
+          "STOCH trigger: command + cell on its own lane, note off ignored (held until the next trigger)");
+    int onGrid = 0, n = 0; const double e8 = 60 / hk.bpm / 2;
+    for (int i = 0; i < 40; i++) { knote(true); kb.clear(); km.clear(); k.processBlock(kb, km); const double ph0 = k.headPos(0, 0); krun(0.04); const auto u = k.readUi(); knote(false); krun(0.16);
+      const char c = bxl::COMMAND_KEYS[u.v[0].trig.pos]; if (c == 'P' || c == 'L' || c == '1' || c == 'M') continue;
+      n++; const double ph = ph0, g = std::round(ph / e8) * e8; if (std::abs(ph - g) < 0.012) onGrid++; }
+    std::printf("      STOCH jumps on the 1/8 grid: %d of %d\n", onGrid, n);
+    check(n > 10 && onGrid * 3 > n, "STOCH trigger jumps to a 1/8 (a cell's first step may move it on)");
+    kc(0, C_QUANT, 1); hk.playing = true; hk.ppq = 8.03; krun(B / sr);   // QUANT: waits for the DIV tick (1/16)
+    const auto fq = k.readUi().v[0].trig.fired; knote(true); k.processBlock(kb, km); const auto uq = k.readUi(); krun(0.2);
+    check(uq.v[0].trig.fired == fq && k.readUi().v[0].trig.fired == fq + 1, "STOCH + QUANT: the trigger fires on the next DIV tick");
+  }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };

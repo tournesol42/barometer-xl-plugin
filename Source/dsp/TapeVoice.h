@@ -16,7 +16,7 @@ constexpr double THR_PRE = 0.02;  // threshold recording pre-roll, seconds
 constexpr int SN = 4096, SH = 1024, SNH = SN / 2;
 constexpr int GN = 2048, GH = 512, GNH = GN / 2;
 
-struct Sub { double phase = 0, fade = 0, wPrev = 0; int state = 0; };   // state 0 off, 1 in, 2 on, 3 out
+struct Sub { double phase = 0, fade = 0, wPrev = 0; int state = 0; bool fast = false; };   // state 0 off, 1 in, 2 on, 3 out; fast: 3 ms fade-in
 
 struct Head {
     std::vector<float> buf; int mask;
@@ -35,10 +35,10 @@ struct Head {
         subs[0].state = 2; subs[0].fade = 1;
     }
     double wOffset() const { return -8 * std::max(-1.0, std::min(1.0, rate * 4)); }
-    void jump(double pos) {
+    void jump(double pos, bool fast = false) {           // fast: the new spot comes in at once (3 ms) so its transient survives; the old one still fades out over FADE
         Sub& a = subs[act]; Sub& b = subs[1 - act];
         if (a.state != 0) a.state = 3;
-        b.phase = pos; b.fade = 0; b.state = 1; b.wPrev = pos + wOffset();
+        b.phase = pos; b.fade = 0; b.state = 1; b.fast = fast; b.wPrev = pos + wOffset();
         act = 1 - act;
     }
 };
@@ -61,7 +61,8 @@ public:
     explicit TapeVoice(double sampleRate, uint64_t seed = 1);
 
     // ---- commands (same names / meaning as the worklet messages) ----
-    enum class P { volume, recLevel, pre, filter, rateSlew, fade, quality, panL, panR, playing, rec, envOn, envThr, envAtk, envRel };
+    enum class P { volume, recLevel, pre, filter, rateSlew, fade, quality, panL, panR, playing, rec, envOn, envThr, envAtk, envRel, sharp };
+    void recNow() { recRamp = 1; }                            // recording on an empty tape: no fade-in (keeps the first transient)
     void param(P k, double v);
     void loop(double s, double e);
     void setRate(int h, double v0, double v1);               // h = -1 both
@@ -75,7 +76,7 @@ public:
     void pitch(double v0, double v1, double glide, const double* win = nullptr);
     void stutEnv(bool release, int dir = 1, double ratio = 1, double time = 1);
     void micro(bool on, bool hasAnchor = false, double anchor = 0, double size = 0);
-    void reset(double p0, double p1);
+    void reset(double p0, double p1, bool hard = false);   // hard: no crossfade (a first take on an empty tape)
     void clear();
 
     // process one block; in/out may alias. inR may equal inL.
@@ -99,7 +100,7 @@ private:
     double loopStart = 0, loopEnd;
     bool playing = false, rec = false;
     double recLevel = 1, recRamp = 0, preLevel = 1, volume = 0.8, outLvl = 0, postHz = 20000;
-    double rateSlew = 0.1, fadeTime = 0.05, quality = 0;
+    double rateSlew = 0.1, fadeTime = 0.05, quality = 0; bool sharp = false;   // sharp: CLOCK (every jump comes in at once)
     bool envOn = false; double envThr = 0.01, envAtk = 0.01, envRel = 1.0, det = 0, env = 0, vca = 1; bool gate = false;
     double inPk = 0, outPk = 0; int ringW = 0;
     double psGlide = 0;

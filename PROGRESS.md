@@ -129,6 +129,24 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   under xvfb-run, xdotool clicks, `import -window root` screenshots. LANES 2 click → lane shows, window grows;
   click again → back to one lane.
 
+## Session 12 — STOCH triggers, OCT, transient + rec-stop fixes, magnet lines (2026-12-04)
+- STOCH + SEQ (QUANT on: on the lane's DIV tick; off: at once): each trigger jumps the playhead to a random 1/8
+  (tpt·PPQN/2 from the tape start) inside the loop, fires a random TAPE command and launches a random playground
+  cell on that lane only (armed or not). The command (S/E holds) and the cell stay held until the next trigger;
+  note off is ignored. A held cell keeps launching on its lane, stronger over time (like holding a pad).
+  Cell steps can move the head on at once (ST_JUMP/START/LOOP, micro/hold) — the 1/8 jump still happens first.
+- OCT per lane (−2…+2, all modes; pill after CH; click +1, Shift+click −1): every speed ×2^oct at the engine
+  boundary (setRates), CLOCK locked position/slices, grain pitches, take-rate. hr stays the pre-OCT speed. In CLOCK
+  a change re-locks the heads (ckJump). Saved (state v5).
+- First transient: recording onto an empty tape starts at full level (recNow; first-take reset without crossfade);
+  punch in/out ramp 1.5 ms (was the 10 ms level smoothing). Loop wraps (all modes) and every jump in CLOCK ("sharp")
+  bring the new spot in over 3 ms while the old one fades out over FADE. Kick test: first 0.887 vs next 0.890.
+  NOTE: this deliberately departs from the browser worklet → the JS parity scripts no longer match bit-exact.
+- CLOCK first take: the stop counts played ticks (takeTicks), so Live's loop brace / jumping back cannot keep it
+  recording.
+- Shift-drag magnet: catches within 10 px, holds until 16 px; while Shift is down in CLOCK the 1/4 lines are drawn.
+- Smoke: 96 checks. Real window (JACK): OCT pill → engine → label round trip.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

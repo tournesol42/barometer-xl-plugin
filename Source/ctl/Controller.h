@@ -101,10 +101,13 @@ struct VoiceCtl {
     double home[2] = { 0, 8 }; int homeBars = 0;
     bool tapeEmpty = true; RecArm recArm = ARM_NONE; bool firstTake = false; int loopBars = 0;
     double takeRate = 1, takeStartMs = 0; int takeStartT = 0; bool hasStopAt = false; int stopAtT = 0;
+    int takeTicks = 0;   // clock ticks played since the first take started: counted, so Live's loop brace or a jump back cannot stop the take from ending
     bool thrArmed = false, thrFirst = false;
     double recHoldAt = -1, clearAt = -1;            // pending hold timers (ms clock), −1 = none
     Gest gs;
     // STOCHASTIC
+    bool trigPend = false; int trigCell = -1; double trigCellT0 = 0;   // STOCH sequencer: trigger waiting for the DIV tick; its held cell
+    int oct = 0;                                      // OCT −2…+2: every speed on the lane ×2^oct (all modes)
     bool on = true;                                   // lane on (off = bypassed: hidden, not processed, tape kept)
     bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
     CkState ck;
@@ -121,7 +124,11 @@ public:
     // ---- from the UI / grid (already dequeued onto the audio thread) ----
     void userAction(int v, Action a);
     void togglePlay(int v);
-    void laneOn(int v, bool on);                     // LANES tile: off stops the lane and ignores its keys, grid, MIDI
+    void laneOn(int v, bool on);
+    void setOct(int v, int oct);
+    void stochTrig(VoiceCtl& vo);                    // STOCH + SEQ: jump to a random 1/8 in the loop, a random TAPE command, a random cell held until the next trigger
+    void trigRelease(VoiceCtl& vo);                 // let go of what the last trigger holds
+    static double octMul(const VoiceCtl& vo) { return std::ldexp(1.0, vo.oct); }                     // LANES tile: off stops the lane and ignores its keys, grid, MIDI
     void recDown(int v); void recUp(int v);          // short press = toggle, hold 2 s = threshold arm
     void clearDown(int v); void clearUp(int v);      // hold 1 s = clear tape
     void toggleEnv(int v);

@@ -75,7 +75,7 @@ void BarometerEditor::timerCallback() {
         x->setProperty("queued", juce::String(v.queued)); x->setProperty("ckQueued", juce::String(v.ckQueued));
         x->setProperty("seqI", v.seqI); x->setProperty("seqN", v.seqN); x->setProperty("seqPending", v.seqPending);
         x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
-        x->setProperty("trig", juce::Array<juce::var>{ v.trig.on, v.trig.dir, v.trig.ch, v.trig.pos });
+        x->setProperty("trig", juce::Array<juce::var>{ v.trig.on, v.trig.dir, v.trig.ch, v.trig.pos }); x->setProperty("oct", v.oct);
         if (proc.audioRan()) { x->setProperty("on", v.on); x->setProperty("beat", v.beat); }   // before the first audio block the UI state is still empty
         vs.add(juce::var(x.get()));
     }

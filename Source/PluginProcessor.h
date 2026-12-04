@@ -39,7 +39,8 @@ enum CmdType {
     C_TAPE_LOADED      /* voice: its tape was filled from the saved set */,
     C_TRIG             /* voice 0–3 or 4 = delay; a = field (0 on, 1 dir, 2 ch), b = value */,
     C_SETLOOP_SNAP     /* as C_SETLOOP; CLOCK snaps both points to 1/4 steps (Shift+drag) */,
-    C_LANE_ON          /* voice: a = 1 on / 0 off (bypassed) */ };
+    C_LANE_ON          /* voice: a = 1 on / 0 off (bypassed) */,
+    C_OCT              /* voice: a = octave −2…+2 */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -47,7 +48,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig; bool on; double beat;
+    bxl::TrigSeq trig; bool on; double beat; int oct;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 

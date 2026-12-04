@@ -8,7 +8,7 @@ def voice(i, mode):
     return {'p': i!=3, 'r': i==0, 'arm': 1 if i==1 else 0, 'thr': i==2, 'env': i==3, 'envLvl':0.5, 'micro': False, 'stut': False, 'grec': False, 'gplay': i==2, 'gq': True, 'gn': 3 if i==2 else 0,
       'glenT': 96, 'glen': 2000, 'div': 1, 'hl': 1, 'hrr': 0.5 if i==0 else 1, 'ls': 0, 'le': 4 if i==0 else 8, 'ph': 1.2, 'tape': 0.3, 'vo': 0.2,
       'params': [0.8,1,1,1,-0.5,0.5,0,0.1,0.05,-40,0.303,0.667], 'flash':[0]*12, 'armed': i!=2, 'pressure': 2, 'seq': i<2, 'seqStep': 'RESONANCE', 'seqI': 0, 'seqN': 2, 'seqPending': i==1,
-      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5}
+      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5, 'oct': [0, 1, -2, 0][i]}
 def ov():
     vals = [int(65535 * abs(math.sin(k / 40)) * (0.3 + 0.7 * ((k // 300) % 2))) for k in range(2048)]
     return base64.b64encode(struct.pack('<4096H', *(vals + vals[::-1]))).decode()
@@ -66,6 +66,13 @@ async def main():
     await pg.keyboard.down('Shift'); await pg.evaluate("setLoop(V[0], 1.02, 2.2)"); await pg.evaluate("setLoop(V[0], 1.2, 2.2)"); await pg.keyboard.up('Shift')
     sent3 = await pg.evaluate("__JUCE__.backend.sent.filter(c=>c.t!==undefined).slice(-3)")
     print('loop:', [(names[str(c['t'])], c['v'], c['a'], c['b']) for c in sent3])
+    await pg.keyboard.down('Shift'); await pg.wait_for_timeout(50)
+    bl = await pg.evaluate("(()=>{const o=document.getElementById('bl0');return o?getComputedStyle(o).display+' '+o.style.width:'none'})()")
+    await pg.screenshot(path='ui_beatlines.png'); await pg.keyboard.up('Shift')
+    await pg.click('#oct0'); await pg.click('#oct0', modifiers=['Shift'])
+    sent4 = await pg.evaluate("__JUCE__.backend.sent.filter(c=>c.t!==undefined).slice(-2)")
+    octs = await pg.evaluate("[0,1,2,3].map(v=>{const e=document.getElementById('oct'+v);return e?e.textContent:'-'}).join(',')")
+    print('beatlines:', bl, '| oct pills:', octs, '| oct clicks:', [(names[str(c['t'])], c['v'], c['a']) for c in sent4])
     print('commands:', [('trigIn', c['name']) if 'name' in c else ('size', c['h']) if 'h' in c else ('---',) if c.get('t') == -1 else (names[str(c['t'])], c['v'], round(c['a'],3), c['b']) for c in sent])
     print('errors:', errs or 'none'); await b.close()
 asyncio.run(main())
