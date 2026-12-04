@@ -44,6 +44,7 @@ target_compile_definitions(BarometerXL PUBLIC
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_DISPLAY_SPLASH_SCREEN=0
+  $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>   # Linux test builds only: a virtual sound card (jackd -d dummy)
   BXL_WEB_UI=$<BOOL:${BXL_WEB_UI}>)
 
 target_link_libraries(BarometerXL PRIVATE

@@ -124,6 +124,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   reads must be sent by PluginEditor.cpp.
 - Shift+drag in CLOCK is now magnetic (Tommy: "you don't see the points move"): the bracket follows the mouse and
   sticks within 10 px of a 1/4 line; done in the page with the lane's beat (status "beat" = tape seconds per 1/4).
+- Lane on/off is only reported after the first audio block (before that the UI state is empty = all off).
+- Real-window test on Linux: JUCE_JACK=1 for Linux builds; `jackd -r -d dummy -r 48000 -p 256 &`, then the Standalone
+  under xvfb-run, xdotool clicks, `import -window root` screenshots. LANES 2 click → lane shows, window grows;
+  click again → back to one lane.
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).

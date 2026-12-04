@@ -120,6 +120,7 @@ private:
     // the MIDI input the command sequencers listen to (device name; empty = every input)
     juce::SpinLock trigInLock; juce::String trigIn; bool trigInSet = false;
 public:
+    bool audioRan() const { return blocksSeen.load() > 0; }
     int editorH = 0;                                     // last height the UI asked for (not saved)
     int lanesOn() { const auto u = peekUi(); int n = 0; for (const auto& v : u.v) n += v.on ? 1 : 0; return std::max(1, n); }
     void setTrigInput(const juce::String& name) { const juce::SpinLock::ScopedLockType lk(trigInLock); trigIn = name; trigInSet = true; }
