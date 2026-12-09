@@ -109,6 +109,13 @@ bool Controller::excluded(const VoiceCtl& vo, char k, bool clock) const {
 void Controller::toggleEx(int v, bool clock, int idx) {
     VoiceCtl& vo = vc[std::max(0, std::min(3, v))]; if (idx < 0 || idx >= (clock ? NUM_CK : NUM_COMMANDS)) return;
     (clock ? vo.exClock : vo.exTape) ^= 1u << idx;
+    if (!(((clock ? vo.exClock : vo.exTape) >> idx) & 1)) return;   // switched back on: nothing to stop
+    const char k = clock ? CLOCK_KEYS[idx] : COMMAND_KEYS[idx];
+    if (vo.trig.held == k) { if (vo.trig.heldClock) clockKey(vo.v, k, false); else { Action a; a.k = k; a.up = true; doAction(vo, a); } vo.trig.held = 0; }
+    if (clock) { if (vo.ck.held[(int)k]) clockKey(vo.v, k, false); return; }
+    if (k == 'M' && vo.micro) { Action a; a.k = 'M'; doAction(vo, a); }                 // switched off while on: stop it now
+    if ((k == 'S' && vo.stut) || (k == 'E' && vo.stutE)) { Action a; a.k = k; a.up = true; doAction(vo, a); }
+    if (k == 'L' && vo.loopBackAt >= 0) homeLoop(vo);
 }
 void Controller::userAction(int v, Action a) {
     VoiceCtl& vo = vc[v]; if (!vo.on) return;
@@ -117,7 +124,20 @@ void Controller::userAction(int v, Action a) {
     gestLog(vo, a);
     doAction(vo, a);
 }
-void Controller::doAction(VoiceCtl& vo, const Action& a) { if (a.k) runCommand(vo, a.k, a.up); else rateKey(vo, a.r); }
+void Controller::doAction(VoiceCtl& vo, const Action& a) {
+    if (!a.k) { rateKey(vo, a.r); return; }
+    runCommand(vo, a.k, a.up);
+    if (a.up) return;
+    if (a.k == 'M') vo.microOffAt = a.seq && vo.micro ? nowMs + 3000 : -1;              // sequencer: MICRO lasts at most 3 s
+    if (a.k == 'L') vo.loopBackAt = a.seq ? nowMs + 2000 + rnd() * 2000 : -1;           // sequencer: back to the full loop after 2–4 s
+}
+void Controller::homeLoop(VoiceCtl& vo) { setLoop(vo.v, vo.home[0], vo.home[1], true); vo.loopBars = vo.homeBars; vo.loopBackAt = -1; }
+void Controller::laneTimers() {
+    for (auto& vo : vc) {
+        if (vo.microOffAt >= 0 && nowMs >= vo.microOffAt) { vo.microOffAt = -1; if (vo.micro) { Action a; a.k = 'M'; doAction(vo, a); } }
+        if (vo.loopBackAt >= 0 && nowMs >= vo.loopBackAt) homeLoop(vo);
+    }
+}
 
 void Controller::runCommand(VoiceCtl& vo, char k, bool up) {
     if (up) {
@@ -136,7 +156,7 @@ void Controller::runCommand(VoiceCtl& vo, char k, bool up) {
             setRates(vo, sg * BRATES[vo.bpos], sg * BRATES[vo.bpos]);
             break; }
         case '!': { const double a = BRATES[rndi(5)]; setRates(vo, a, BRATES[rndi(5)]); break; }
-        case '1': eng(vo).jump(-1, ls, ls); break;
+        case '1': homeLoop(vo); eng(vo).jump(-1, vo.loopS, vo.loopS); break;   // TO START: the original loop again, from its start
         case 'P': { const double a = ls + rnd() * (le - ls); eng(vo).jump(-1, a, ls + rnd() * (le - ls)); break; }
         case 'L': randomLoop(vo); break;
         case '$': { const int i = rndi(5); vo.bpos = i; setRates(vo, BRATES[i], BRATES[i]); break; }
@@ -337,7 +357,7 @@ void Controller::update(double now) {
     nowMs = now;
     if (nowMs - lastStochMs >= 50) { lastStochMs = nowMs; stochUpdate(); }
     ckTimersMs();
-    dlyUpdate();
+    dlyUpdate(); laneTimers();
     for (auto& vo : vc) {
         if (vo.recHoldAt >= 0 && nowMs >= vo.recHoldAt) { vo.recHoldAt = -1; armThr(vo); }
         if (vo.clearAt >= 0 && nowMs >= vo.clearAt) { vo.clearAt = -1; clearTape(vo.v); }
@@ -869,7 +889,7 @@ void Controller::midiNote(int ch, bool on) {
         else { i = t.pos; for (int q = 0; q < n; q++) { i = t.dir == 1 ? (i <= 0 || i >= n ? n - 1 : i - 1) : (i < 0 || i >= n - 1 ? 0 : i + 1); if (!((ex >> i) & 1)) break; } }
         t.pos = i;
         const char k = ck ? CLOCK_KEYS[i] : COMMAND_KEYS[i];
-        if (ck) clockKey(vo.v, k, true); else { Action a; a.k = k; a.up = false; userAction(vo.v, a); }
+        if (ck) clockKey(vo.v, k, true); else { Action a; a.k = k; a.up = false; a.seq = true; userAction(vo.v, a); }
         t.held = k; t.heldClock = ck; t.fired++;
     }
     auto& t = dtrig;
@@ -904,7 +924,7 @@ void Controller::stochTrig(VoiceCtl& vo) {
     // 2) a random TAPE command, as if pressed (holds S/E until the next trigger)
     int allowed[16], na = 0; for (int q = 0; q < NUM_COMMANDS; q++) if (!((vo.exTape >> q) & 1)) allowed[na++] = q;
     if (na) {                                                // (all keys switched off: no command, just the jump and the cell)
-        const int ci = allowed[rndi(na)]; Action a; a.k = COMMAND_KEYS[ci];
+        const int ci = allowed[rndi(na)]; Action a; a.k = COMMAND_KEYS[ci]; a.seq = true;
         gestLog(vo, a); doAction(vo, a);
         vo.trig.held = a.k; vo.trig.heldClock = false; vo.trig.pos = ci;
     }

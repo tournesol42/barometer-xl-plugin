@@ -27,7 +27,7 @@ struct ParamDef { const char* id; double min, max, def; };
 extern const ParamDef PARAMS[NUM_PARAMS];
 
 // an "action": a command key (k != 0, up = key released) or a rate index (k == 0)
-struct Action { char k = 0; bool up = false; int r = 0; };
+struct Action { char k = 0; bool up = false; int r = 0; bool seq = false; };   // seq: fired by the MIDI sequencer (M / L time out)
 
 struct GestEv { Action a; double t = 0; int tk = 0; };
 struct Gest {
@@ -107,6 +107,7 @@ struct VoiceCtl {
     Gest gs;
     // STOCHASTIC
     bool trigPend = false; int trigCell = -1; double trigCellT0 = 0;   // STOCH sequencer: trigger waiting for the DIV tick; its held cell
+    double microOffAt = -1, loopBackAt = -1;          // sequencer-fired M / L: when they end (ms), -1 = no timer
     uint32_t exTape = 0, exClock = 0;                 // Shift+click: command keys switched off on this lane (bit = index in COMMAND_KEYS / CLOCK_KEYS)
     int oct = 0;                                      // OCT −2…+2: every speed on the lane ×2^oct (all modes)
     bool on = true;                                   // lane on (off = bypassed: hidden, not processed, tape kept)
@@ -128,6 +129,8 @@ public:
     void laneOn(int v, bool on);
     void setOct(int v, int oct);
     void toggleEx(int v, bool clock, int idx);
+    void homeLoop(VoiceCtl& vo);                     // back to the original loop (recorded / last dragged)
+    void laneTimers();
     bool excluded(const VoiceCtl& vo, char k, bool clock) const;
     void stochTrig(VoiceCtl& vo);                    // STOCH + SEQ: jump to a random 1/8 in the loop, a random TAPE command, a random cell held until the next trigger
     void trigRelease(VoiceCtl& vo);                 // let go of what the last trigger holds

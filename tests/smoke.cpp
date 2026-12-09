@@ -335,6 +335,24 @@ int main() {
     juce::MemoryBlock m6; x.getStateInformation(m6); BarometerProcessor y; y.setPlayConfigDetails(2, 2, sr, B); y.prepareToPlay(sr, B); y.setStateInformation(m6.getData(), (int)m6.getSize());
     xb.clear(); y.processBlock(xb, xm); check(y.readUi().v[0].exTape == 2 && y.readUi().v[0].exClock == 1, "switched-off keys saved with the set");
     xc(0, C_EX, 0, 1); xr(0.05); check(x.readUi().v[0].exTape == 0, "Shift+click again: back on"); }
+  // ── Sequencer-fired M lasts ≤ 3 s, L returns after 2–4 s; by hand they stay; 1 = original loop; switching off stops ──
+  { BarometerProcessor x; FakeHead hx; x.setPlayHead(&hx); x.setPlayConfigDetails(2, 2, sr, B); x.prepareToPlay(sr, B);
+    juce::AudioBuffer<float> xb(2, B); juce::MidiBuffer xm;
+    auto xr = [&](double secs) { for (int b = 0; b < (int)std::lround(secs * sr / B); b++) { for (int i = 0; i < B; i++) { const float v = 0.3f * (float)std::sin(i * 0.05); xb.setSample(0, i, v); xb.setSample(1, i, v); } x.processBlock(xb, xm); } };
+    auto xc = [&](int v, int type, double a = 0, double b = 0) { x.push({ v, type, a, b }); };
+    auto xn = [&]() { x.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, 60, (juce::uint8)100)); xr(0.02); x.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, 60)); xr(0.02); };
+    xc(0, C_REC_DOWN); xc(0, C_REC_UP); xr(4.0); xc(0, C_REC_DOWN); xc(0, C_REC_UP); xr(0.1);   // a 4 s tape
+    const auto u0 = x.readUi(); const double hs = u0.v[0].loopS, he = u0.v[0].loopE;
+    auto only = [&](char k) { for (int i = 0; i < bxl::NUM_COMMANDS; i++) { const bool off = (x.readUi().v[0].exTape >> i) & 1, want = bxl::COMMAND_KEYS[i] != k; if (off != want) xc(0, C_EX, 0, i); } xr(0.02); };
+    xc(0, C_TRIG, 0, 1); only('M'); xn(); const bool mOn = x.readUi().v[0].micro; xr(2.5); const bool mStill = x.readUi().v[0].micro; xr(0.7);
+    check(mOn && mStill && !x.readUi().v[0].micro, "sequencer M: on, off by itself after 3 s");
+    xc(0, C_ACTION, 'M'); xr(4.0); check(x.readUi().v[0].micro, "M by hand stays on"); xc(0, C_ACTION, 'M'); xr(0.05);
+    only('L'); xn(); const auto ul = x.readUi(); const bool moved = ul.v[0].loopS != hs || ul.v[0].loopE != he; xr(1.9); const auto ul2 = x.readUi(); xr(2.2); const auto ul3 = x.readUi();
+    check(moved && (ul2.v[0].loopS != hs || ul2.v[0].loopE != he) && ul3.v[0].loopS == hs && ul3.v[0].loopE == he, "sequencer L: back to the full loop after 2–4 s");
+    xc(0, C_TRIG, 0, 0); xr(0.02); for (int i = 0; i < bxl::NUM_COMMANDS; i++) if ((x.readUi().v[0].exTape >> i) & 1) xc(0, C_EX, 0, i); xr(0.02);
+    xc(0, C_ACTION, 'L'); xr(5.0); const auto uh = x.readUi(); check(uh.v[0].loopS != hs || uh.v[0].loopE != he, "L by hand stays");
+    xc(0, C_ACTION, '1'); xr(0.05); const auto u1 = x.readUi(); check(u1.v[0].loopS == hs && u1.v[0].loopE == he, "1: back to the original loop");
+    xc(0, C_ACTION, 'M'); xr(0.05); xc(0, C_EX, 0, 9); xr(0.05); check(bxl::COMMAND_KEYS[9] == 'M' && !x.readUi().v[0].micro, "switching M off while on stops MICRO"); }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };

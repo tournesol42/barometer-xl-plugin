@@ -152,6 +152,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   Fully disabled (Tommy): the key, computer keyboard, grid and MIDI sequencer all skip it (userAction / clockKey
   ignore its key-down). Sequencer forward/backward step over it, random picks only the others; STOCH's random
   command too. TAPE and CLOCK keep separate sets (exTape / exClock bitmasks). Saved (state v6). Smoke: 102 checks.
+- Sequencer-fired M switches itself off after 3 s; sequencer-fired L returns to the original loop after 2–4 s
+  (random). By hand both stay as before (Action.seq flag; timers in laneTimers()). Switching a key off while it is
+  active stops it (M off, S/E released, pending L back home, held CLOCK keys released). TAPE/STOCH 1 (TO START) now
+  restores the original loop (home: recorded / last dragged) and jumps to its start. Smoke: 108 checks.
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
