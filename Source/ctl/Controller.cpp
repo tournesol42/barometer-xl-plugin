@@ -101,8 +101,18 @@ void Controller::setPlaying(VoiceCtl& vo, bool on) { vo.playing = on; eng(vo).pa
 
 // ───────── actions ─────────
 // User actions are quantized in QUANT mode; gesture playback calls doAction directly (already on the grid).
+bool Controller::excluded(const VoiceCtl& vo, char k, bool clock) const {
+    const char* keys = clock ? CLOCK_KEYS : COMMAND_KEYS; const int n = clock ? NUM_CK : NUM_COMMANDS; const uint32_t m = clock ? vo.exClock : vo.exTape;
+    for (int i = 0; i < n; i++) if (keys[i] == k) return (m >> i) & 1;
+    return false;
+}
+void Controller::toggleEx(int v, bool clock, int idx) {
+    VoiceCtl& vo = vc[std::max(0, std::min(3, v))]; if (idx < 0 || idx >= (clock ? NUM_CK : NUM_COMMANDS)) return;
+    (clock ? vo.exClock : vo.exTape) ^= 1u << idx;
+}
 void Controller::userAction(int v, Action a) {
     VoiceCtl& vo = vc[v]; if (!vo.on) return;
+    if (!a.up && excluded(vo, a.k, false)) return;               // switched off on this lane (Shift+click)
     if (clockAlive()) { if (vo.nq < (int)vo.queue.size()) vo.queue[(size_t)vo.nq++] = a; return; }   // fired on the next DIV tick
     gestLog(vo, a);
     doAction(vo, a);
@@ -650,7 +660,7 @@ double Controller::ckGlideSec(const VoiceCtl& vo) const { return GLIDE_BEATS[vo.
 
 // a key press from grid, screen or keyboard: holds and taps go to the lane's quantize grid when the clock runs
 void Controller::clockKey(int v, char k, bool down) {
-    VoiceCtl& vo = vc[v]; auto& c = vo.ck; if (!vo.on && down) return;
+    VoiceCtl& vo = vc[v]; auto& c = vo.ck; if ((!vo.on || excluded(vo, k, true)) && down) return;
     if (down && isHold(k)) c.held[(int)k] = true;
     if (!down) { if (!isHold(k) || !c.held[(int)k]) return; c.held[(int)k] = false; }
     for (int i = 0; i < NUM_CK; i++) if (CLOCK_KEYS[i] == k && down) { c.flash[i]++; vo.ckFlashAt[i] = nowMs; }
@@ -851,8 +861,13 @@ void Controller::midiNote(int ch, bool on) {
             t.held = 0;
         }
         if (!on) continue;
-        const bool ck = mode == MODE_CLOCK; const int n = ck ? NUM_CK : NUM_COMMANDS;
-        const int i = trigStep(t, n, rndi(n)); if (i < 0) continue;
+        const bool ck = mode == MODE_CLOCK; const int n = ck ? NUM_CK : NUM_COMMANDS; const uint32_t ex = ck ? vo.exClock : vo.exTape;
+        int allowed[16], na = 0; for (int q = 0; q < n; q++) if (!((ex >> q) & 1)) allowed[na++] = q;
+        if (!na) continue;                                    // every key switched off: nothing to fire
+        int i;
+        if (t.dir == 2) i = allowed[rndi(na)];
+        else { i = t.pos; for (int q = 0; q < n; q++) { i = t.dir == 1 ? (i <= 0 || i >= n ? n - 1 : i - 1) : (i < 0 || i >= n - 1 ? 0 : i + 1); if (!((ex >> i) & 1)) break; } }
+        t.pos = i;
         const char k = ck ? CLOCK_KEYS[i] : COMMAND_KEYS[i];
         if (ck) clockKey(vo.v, k, true); else { Action a; a.k = k; a.up = false; userAction(vo.v, a); }
         t.held = k; t.heldClock = ck; t.fired++;
@@ -887,9 +902,13 @@ void Controller::stochTrig(VoiceCtl& vo) {
     const double p = k1 >= k0 ? (double)(k0 + rndi((int)(k1 - k0 + 1))) * e8 : vo.loopS;
     eng(vo).jump(-1, p, p);
     // 2) a random TAPE command, as if pressed (holds S/E until the next trigger)
-    const int ci = rndi(NUM_COMMANDS); Action a; a.k = COMMAND_KEYS[ci];
-    gestLog(vo, a); doAction(vo, a);
-    vo.trig.held = a.k; vo.trig.heldClock = false; vo.trig.pos = ci; vo.trig.fired++;
+    int allowed[16], na = 0; for (int q = 0; q < NUM_COMMANDS; q++) if (!((vo.exTape >> q) & 1)) allowed[na++] = q;
+    if (na) {                                                // (all keys switched off: no command, just the jump and the cell)
+        const int ci = allowed[rndi(na)]; Action a; a.k = COMMAND_KEYS[ci];
+        gestLog(vo, a); doAction(vo, a);
+        vo.trig.held = a.k; vo.trig.heldClock = false; vo.trig.pos = ci;
+    }
+    vo.trig.fired++;
     // 3) a random playground cell on this lane only, held until the next trigger (holding keeps launching, stronger over time)
     const int cell = rndi(64);
     if (!vo.seq.active) { vo.seqBase[0] = vo.hr[0]; vo.seqBase[1] = vo.hr[1]; vo.hasSeqBase = true; }

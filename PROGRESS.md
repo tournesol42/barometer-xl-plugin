@@ -147,6 +147,12 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Shift-drag magnet: catches within 10 px, holds until 16 px; while Shift is down in CLOCK the 1/4 lines are drawn.
 - Smoke: 96 checks. Real window (JACK): OCT pill → engine → label round trip.
 
+## Session 13 — switch command keys off per lane (2026-12-09)
+- Shift+click a command key (TAPE keys or CLOCK keys) → switched off on the lane under ACTIONS ON; dark grey.
+  Fully disabled (Tommy): the key, computer keyboard, grid and MIDI sequencer all skip it (userAction / clockKey
+  ignore its key-down). Sequencer forward/backward step over it, random picks only the others; STOCH's random
+  command too. TAPE and CLOCK keep separate sets (exTape / exClock bitmasks). Saved (state v6). Smoke: 102 checks.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

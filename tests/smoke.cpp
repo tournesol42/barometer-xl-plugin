@@ -316,6 +316,25 @@ int main() {
     const auto fq = k.readUi().v[0].trig.fired; knote(true); k.processBlock(kb, km); const auto uq = k.readUi(); krun(0.2);
     check(uq.v[0].trig.fired == fq && k.readUi().v[0].trig.fired == fq + 1, "STOCH + QUANT: the trigger fires on the next DIV tick");
   }
+  // ── Shift+click: a command key switched off on a lane (hand, keyboard, grid, sequencer) ──
+  { BarometerProcessor x; FakeHead hx; x.setPlayHead(&hx); x.setPlayConfigDetails(2, 2, sr, B); x.prepareToPlay(sr, B);
+    juce::AudioBuffer<float> xb(2, B); juce::MidiBuffer xm;
+    auto xr = [&](double secs) { for (int b = 0; b < (int)std::lround(secs * sr / B); b++) { xb.clear(); x.processBlock(xb, xm); } };
+    auto xc = [&](int v, int type, double a = 0, double b = 0) { x.push({ v, type, a, b }); };
+    auto xn = [&]() { x.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, 60, (juce::uint8)100)); xr(0.02); x.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, 60)); xr(0.02); };
+    xc(0, C_MON, 0); xc(0, C_EX, 0, 1); xr(0.05);                        // TAPE: R off on lane 1
+    const auto f1 = x.readUi().v[0].flash[1]; xc(0, C_ACTION, 'R'); xr(0.05);
+    check(x.readUi().v[0].exTape == 2 && x.readUi().v[0].flash[1] == f1, "switched-off key does nothing by hand");
+    xc(0, C_TRIG, 0, 1); xr(0.02); xn(); const int p1 = x.readUi().v[0].trig.pos; xn(); const int p2 = x.readUi().v[0].trig.pos;
+    check(p1 == 0 && p2 == 2, "sequencer forward skips it (F → +)");
+    xc(0, C_TRIG, 1, 2); xr(0.02); bool never = true; for (int i = 0; i < 40; i++) { xn(); never &= x.readUi().v[0].trig.pos != 1; }
+    check(never, "random never picks it");
+    xc(0, C_EX, 1, 0); xc(0, C_MODE, 2); xr(0.05); const auto c0 = x.readUi().v[0].ckFlash[0];
+    xc(0, C_CK_KEY, bxl::CLOCK_KEYS[0], 1); xc(0, C_CK_KEY, bxl::CLOCK_KEYS[0], 0); xr(0.05);
+    check(x.readUi().v[0].exClock == 1 && x.readUi().v[0].ckFlash[0] == c0, "CLOCK: its own set, key does nothing");
+    juce::MemoryBlock m6; x.getStateInformation(m6); BarometerProcessor y; y.setPlayConfigDetails(2, 2, sr, B); y.prepareToPlay(sr, B); y.setStateInformation(m6.getData(), (int)m6.getSize());
+    xb.clear(); y.processBlock(xb, xm); check(y.readUi().v[0].exTape == 2 && y.readUi().v[0].exClock == 1, "switched-off keys saved with the set");
+    xc(0, C_EX, 0, 1); xr(0.05); check(x.readUi().v[0].exTape == 0, "Shift+click again: back on"); }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };

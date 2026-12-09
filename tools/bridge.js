@@ -223,7 +223,7 @@ function trigStatus(s) {
 ensureSeqUI();
 
 // ── LANES: switch lanes on/off (off = hidden, not processed, tape kept); the window follows the content ──
-const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0], OCT = [0, 0, 0, 0];
+const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0], OCT = [0, 0, 0, 0], EXT = [0, 0, 0, 0], EXC = [0, 0, 0, 0];
 (function () {
   const st = document.createElement('style');
   st.textContent = '#lanes-row .pill { min-width: 26px; padding-left: 8px; padding-right: 8px; } .lane.off { display: none; } body { align-items: flex-start; }';
@@ -261,10 +261,11 @@ function laneStatus(s) {
     let changed = false;
     s.voices.forEach((x, v) => {
       if (x.oct !== undefined) { OCT[v] = x.oct; const o = document.getElementById('oct' + v); if (o) { o.textContent = 'OCT ' + (x.oct > 0 ? '+' : '') + x.oct; o.classList.toggle('on', x.oct !== 0); } }
-      if (x.beat !== undefined) BEAT[v] = x.beat; if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
+      if (x.beat !== undefined) BEAT[v] = x.beat;
+      if (x.exT !== undefined) { EXT[v] = x.exT; EXC[v] = x.exC; } if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
     if (changed || !document.getElementById('lanes-row')) showLanes();
   }
-  reportSize(); showBeatLines();
+  reportSize(); showBeatLines(); showEx();
 }
 
 // ── Shift+drag on the loop brackets: in CLOCK both points snap to 1/4 steps (done in the engine) ──
@@ -311,3 +312,23 @@ function showBeatLines() {
 }
 ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup'].forEach(t => window.addEventListener(t, showBeatLines));
 showLanes();
+
+// ── Shift+click a command key: switch it off on this lane (dark grey; the key, keyboard, grid and sequencer skip it) ──
+(function () {
+  const st = document.createElement('style');
+  st.textContent = '.key.ex { background: #5b5b58 !important; box-shadow: inset 0 1px 3px rgba(0,0,0,0.35) !important; } .key.ex .k, .key.ex .d { color: #8a8a86 !important; }';
+  document.head.appendChild(st);
+  [['keys', 0], ['ckeys', 1]].forEach(([id, clock]) => {
+    const box = document.getElementById(id); if (!box) return;
+    box.addEventListener('pointerdown', e => {                 // capture: runs before the key's own handler
+      if (!e.shiftKey) return;
+      const k = e.target.closest('.key'); if (!k) return;
+      e.stopPropagation(); e.preventDefault();
+      tx('C_EX', SEL, clock, parseInt(k.id.split('-')[1], 10));
+    }, true);
+  });
+})();
+function showEx() {
+  document.querySelectorAll('#keys .key').forEach(k => k.classList.toggle('ex', !!((EXT[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+  document.querySelectorAll('#ckeys .key').forEach(k => k.classList.toggle('ex', !!((EXC[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+}

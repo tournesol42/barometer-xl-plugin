@@ -107,6 +107,7 @@ struct VoiceCtl {
     Gest gs;
     // STOCHASTIC
     bool trigPend = false; int trigCell = -1; double trigCellT0 = 0;   // STOCH sequencer: trigger waiting for the DIV tick; its held cell
+    uint32_t exTape = 0, exClock = 0;                 // Shift+click: command keys switched off on this lane (bit = index in COMMAND_KEYS / CLOCK_KEYS)
     int oct = 0;                                      // OCT −2…+2: every speed on the lane ×2^oct (all modes)
     bool on = true;                                   // lane on (off = bypassed: hidden, not processed, tape kept)
     bool armed = true; int pressure = 2; Sequence seq; SeqTmp seqTmp; double seqBase[2] = { 1, 1 }; bool hasSeqBase = false;
@@ -126,6 +127,8 @@ public:
     void togglePlay(int v);
     void laneOn(int v, bool on);
     void setOct(int v, int oct);
+    void toggleEx(int v, bool clock, int idx);
+    bool excluded(const VoiceCtl& vo, char k, bool clock) const;
     void stochTrig(VoiceCtl& vo);                    // STOCH + SEQ: jump to a random 1/8 in the loop, a random TAPE command, a random cell held until the next trigger
     void trigRelease(VoiceCtl& vo);                 // let go of what the last trigger holds
     static double octMul(const VoiceCtl& vo) { return std::ldexp(1.0, vo.oct); }                     // LANES tile: off stops the lane and ignores its keys, grid, MIDI

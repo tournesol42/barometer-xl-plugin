@@ -2075,7 +2075,7 @@ requestAnimationFrame(draw);
 // browser's drawing code (lanes, reels, waveforms, keys, playground, delay panel) runs unchanged.
 window.setInterval = window.__realSetInterval;
 const BE = window.__JUCE__ && window.__JUCE__.backend;
-const CMD = { C_ACTION: 1, C_RATEKEY: 2, C_PLAY_TOGGLE: 3, C_REC_DOWN: 4, C_REC_UP: 5, C_CLR_DOWN: 6, C_CLR_UP: 7, C_ENV: 8, C_GREC: 9, C_GPLAY: 10, C_DIV: 11, C_PARAM: 12, C_SETLOOP: 13, C_QUANT: 14, C_SEND: 15, C_MON: 16, C_DLY_DIV_UNUSED: 17, C_DLY_FB: 18, C_DLY_ENGINE_UNUSED: 19, C_DLY_OTIS_RATE_UNUSED: 20, C_MODE: 21, C_PG: 22, C_ARM: 23, C_PRESSURE: 24, C_CK_KEY: 25, C_CK_NOTE: 26, C_DLY_DIV: 27, C_DLY_LINK: 28, C_DLY_FBJ: 29, C_DLY_FLT: 30, C_DLY_CLR: 31, C_DLY_GLIDE: 32, C_DLY_FREE: 33, C_DLY_FT: 34, C_SNAP_DOWN: 35, C_SNAP_UP: 36, C_DLY_GREC: 37, C_DLY_GPLAY: 38, C_OT_SPEED: 39, C_OT_SEMI: 40, C_OT_NOTE: 41, C_OT_FLIP: 42, C_OT_MUL: 43, C_OT_LOCK: 44, C_OT_SLEW: 45, C_OT_LEARN: 46, C_OT_MAP: 47, C_GRID_KEY: 48, C_CLR_NOW: 49, C_DLY_GREC_RAW: 50, C_TAPE_LOADED: 51, C_TRIG: 52, C_SETLOOP_SNAP: 53, C_LANE_ON: 54, C_OCT: 55 };
+const CMD = { C_ACTION: 1, C_RATEKEY: 2, C_PLAY_TOGGLE: 3, C_REC_DOWN: 4, C_REC_UP: 5, C_CLR_DOWN: 6, C_CLR_UP: 7, C_ENV: 8, C_GREC: 9, C_GPLAY: 10, C_DIV: 11, C_PARAM: 12, C_SETLOOP: 13, C_QUANT: 14, C_SEND: 15, C_MON: 16, C_DLY_DIV_UNUSED: 17, C_DLY_FB: 18, C_DLY_ENGINE_UNUSED: 19, C_DLY_OTIS_RATE_UNUSED: 20, C_MODE: 21, C_PG: 22, C_ARM: 23, C_PRESSURE: 24, C_CK_KEY: 25, C_CK_NOTE: 26, C_DLY_DIV: 27, C_DLY_LINK: 28, C_DLY_FBJ: 29, C_DLY_FLT: 30, C_DLY_CLR: 31, C_DLY_GLIDE: 32, C_DLY_FREE: 33, C_DLY_FT: 34, C_SNAP_DOWN: 35, C_SNAP_UP: 36, C_DLY_GREC: 37, C_DLY_GPLAY: 38, C_OT_SPEED: 39, C_OT_SEMI: 40, C_OT_NOTE: 41, C_OT_FLIP: 42, C_OT_MUL: 43, C_OT_LOCK: 44, C_OT_SLEW: 45, C_OT_LEARN: 46, C_OT_MAP: 47, C_GRID_KEY: 48, C_CLR_NOW: 49, C_DLY_GREC_RAW: 50, C_TAPE_LOADED: 51, C_TRIG: 52, C_SETLOOP_SNAP: 53, C_LANE_ON: 54, C_OCT: 55, C_EX: 56 };
 const tx = (t, v = 0, a = 0, b = 0) => { if (BE) BE.emitEvent('cmd', { t: CMD[t], v, a, b }); };
 const MODES = ['tape', 'stoch', 'clock'];
 
@@ -2294,7 +2294,7 @@ function trigStatus(s) {
 ensureSeqUI();
 
 // \u2500\u2500 LANES: switch lanes on/off (off = hidden, not processed, tape kept); the window follows the content \u2500\u2500
-const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0], OCT = [0, 0, 0, 0];
+const LANE_ON = [true, false, false, false], BEAT = [0, 0, 0, 0], OCT = [0, 0, 0, 0], EXT = [0, 0, 0, 0], EXC = [0, 0, 0, 0];
 (function () {
   const st = document.createElement('style');
   st.textContent = '#lanes-row .pill { min-width: 26px; padding-left: 8px; padding-right: 8px; } .lane.off { display: none; } body { align-items: flex-start; }';
@@ -2332,10 +2332,11 @@ function laneStatus(s) {
     let changed = false;
     s.voices.forEach((x, v) => {
       if (x.oct !== undefined) { OCT[v] = x.oct; const o = document.getElementById('oct' + v); if (o) { o.textContent = 'OCT ' + (x.oct > 0 ? '+' : '') + x.oct; o.classList.toggle('on', x.oct !== 0); } }
-      if (x.beat !== undefined) BEAT[v] = x.beat; if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
+      if (x.beat !== undefined) BEAT[v] = x.beat;
+      if (x.exT !== undefined) { EXT[v] = x.exT; EXC[v] = x.exC; } if (x.on !== undefined && LANE_ON[v] !== !!x.on) { LANE_ON[v] = !!x.on; changed = true; } });
     if (changed || !document.getElementById('lanes-row')) showLanes();
   }
-  reportSize(); showBeatLines();
+  reportSize(); showBeatLines(); showEx();
 }
 
 // \u2500\u2500 Shift+drag on the loop brackets: in CLOCK both points snap to 1/4 steps (done in the engine) \u2500\u2500
@@ -2382,6 +2383,26 @@ function showBeatLines() {
 }
 ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup'].forEach(t => window.addEventListener(t, showBeatLines));
 showLanes();
+
+// \u2500\u2500 Shift+click a command key: switch it off on this lane (dark grey; the key, keyboard, grid and sequencer skip it) \u2500\u2500
+(function () {
+  const st = document.createElement('style');
+  st.textContent = '.key.ex { background: #5b5b58 !important; box-shadow: inset 0 1px 3px rgba(0,0,0,0.35) !important; } .key.ex .k, .key.ex .d { color: #8a8a86 !important; }';
+  document.head.appendChild(st);
+  [['keys', 0], ['ckeys', 1]].forEach(([id, clock]) => {
+    const box = document.getElementById(id); if (!box) return;
+    box.addEventListener('pointerdown', e => {                 // capture: runs before the key's own handler
+      if (!e.shiftKey) return;
+      const k = e.target.closest('.key'); if (!k) return;
+      e.stopPropagation(); e.preventDefault();
+      tx('C_EX', SEL, clock, parseInt(k.id.split('-')[1], 10));
+    }, true);
+  });
+})();
+function showEx() {
+  document.querySelectorAll('#keys .key').forEach(k => k.classList.toggle('ex', !!((EXT[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+  document.querySelectorAll('#ckeys .key').forEach(k => k.classList.toggle('ex', !!((EXC[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+}
 
 </script>
 </body>
