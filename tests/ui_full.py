@@ -8,7 +8,7 @@ def voice(i, mode):
     return {'p': i!=3, 'r': i==0, 'arm': 1 if i==1 else 0, 'thr': i==2, 'env': i==3, 'envLvl':0.5, 'micro': False, 'stut': False, 'grec': False, 'gplay': i==2, 'gq': True, 'gn': 3 if i==2 else 0,
       'glenT': 96, 'glen': 2000, 'div': 1, 'hl': 1, 'hrr': 0.5 if i==0 else 1, 'ls': 0, 'le': 4 if i==0 else 8, 'ph': 1.2, 'tape': 0.3, 'vo': 0.2,
       'params': [0.8,1,1,1,-0.5,0.5,0,0.1,0.05,-40,0.303,0.667], 'flash':[0]*12, 'armed': i!=2, 'pressure': 2, 'seq': i<2, 'seqStep': 'RESONANCE', 'seqI': 0, 'seqN': 2, 'seqPending': i==1,
-      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5, 'oct': [0, 1, -2, 0][i], 'exT': 6 if i == 0 else 0, 'exC': 0}
+      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5, 'oct': [0, 1, -2, 0][i], 'exT': 6 if i == 0 else 0, 'exC': 0, 'pan': [0, 0.3, -1, 0][i], 'dub': False}
 def ov():
     vals = [int(65535 * abs(math.sin(k / 40)) * (0.3 + 0.7 * ((k // 300) % 2))) for k in range(2048)]
     return base64.b64encode(struct.pack('<4096H', *(vals + vals[::-1]))).decode()
@@ -78,6 +78,19 @@ async def main():
     sent5 = await pg.evaluate("(()=>{const a=__JUCE__.backend.sent; const i=a.map(c=>c.t).lastIndexOf(-1); return a.slice(i+1).filter(c=>c.t!==undefined)})()")
     exk = await pg.evaluate("[...document.querySelectorAll('#keys .key')].map(k=>k.classList.contains('ex')?1:0).join('')")
     await pg.screenshot(path='ui_ex.png')
+    # PAN fader + Shift+drag loop move (TAPE)
+    pan = await pg.evaluate("[0,1].map(v=>{const l=document.getElementById('s'+v+'-panL'), r=document.getElementById('s'+v+'-panR'); return l.closest('.srow').querySelector('label').textContent+':'+l.value+':'+document.getElementById('o'+v+'-panL').textContent+' R-row '+getComputedStyle(r.closest('.srow')).display}).join(' | ')")
+    await pg.evaluate("(()=>{const l=document.getElementById('s0-panL'); l.value=-0.4; l.dispatchEvent(new Event('input'))})()")
+    await pg.evaluate("__JUCE__.backend.sent.push({t:-1})")
+    await pg.evaluate("S.mode='tape'; V[0].params.loopS=2; V[0].params.loopE=4; V[0].loop=[2,4]")
+    await pg.wait_for_timeout(200)
+    box = await pg.evaluate("(()=>{const r=document.getElementById('w0').getBoundingClientRect(); return [r.left,r.top,r.width,r.height,V[0].view]})()")
+    x0 = box[0] + box[2] * 3 / box[4]; y0 = box[1] + box[3] / 2      # 3 s: inside the 2–4 s loop
+    await pg.keyboard.down('Shift'); await pg.mouse.move(x0, y0); await pg.mouse.down(); await pg.mouse.move(x0 - box[2] * 0.5 / box[4], y0, steps=4); await pg.mouse.up(); await pg.keyboard.up('Shift')
+    sent6 = await pg.evaluate("(()=>{const a=__JUCE__.backend.sent; const i=a.map(c=>c.t).lastIndexOf(-1); return a.slice(i+1).filter(c=>c.t!==undefined)})()")
+    mv = [(names[str(c['t'])], c['v'], round(c['a'],3), round(c['b'],3)) for c in sent6]
+    print('pan:', pan, '| pan move sent:', [c for c in await pg.evaluate("__JUCE__.backend.sent.filter(c=>c.t!==undefined).map(c=>c.t)")][-8:])
+    print('shift-move:', mv[:2], '...', mv[-1:] if mv else '', 'count', len(mv))
     print('ex keys:', exk, '| shift-click / click:', [(names[str(c['t'])], c['v'], c['a'], c['b']) for c in sent5])
     print('beatlines:', bl, '| oct pills:', octs, '| oct clicks:', [(names[str(c['t'])], c['v'], c['a']) for c in sent4])
     print('commands:', [('trigIn', c['name']) if 'name' in c else ('size', c['h']) if 'h' in c else ('---',) if c.get('t') == -1 else (names[str(c['t'])], c['v'], round(c['a'],3), c['b']) for c in sent])

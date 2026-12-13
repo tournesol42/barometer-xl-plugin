@@ -41,7 +41,8 @@ enum CmdType {
     C_SETLOOP_SNAP     /* as C_SETLOOP; CLOCK snaps both points to 1/4 steps (Shift+drag) */,
     C_LANE_ON          /* voice: a = 1 on / 0 off (bypassed) */,
     C_OCT              /* voice: a = octave −2…+2 */,
-    C_EX               /* voice: a = 1 CLOCK keys / 0 TAPE keys, b = key index: switch it off/on (Shift+click) */ };
+    C_EX               /* voice: a = 1 CLOCK keys / 0 TAPE keys, b = key index: switch it off/on (Shift+click) */,
+    C_PAN              /* voice: a = PAN fader −1…+1 */ };
 
 // what the UI shows (copied out of the controller once per block)
 struct UiVoice {
@@ -49,7 +50,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock;
+    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock; double panPos; bool gDub;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
@@ -123,6 +124,14 @@ private:
     juce::SpinLock trigInLock; juce::String trigIn; bool trigInSet = false;
 public:
     bool audioRan() const { return blocksSeen.load() > 0; }
+    // ── host parameters: each lane's sliders, automatable in the DAW (Ableton: Configure) ──
+    static constexpr int NHP = 11;                       // LEVEL, REC LEVEL, OVERDUB, FILTER, PAN, QUALITY, RATE SLEW, FADE, ENV THR, ENV ATK, ENV REL
+    std::array<std::array<juce::AudioParameterFloat*, NHP>, bxl::NV> hostP{};
+    std::array<std::array<float, NHP>, bxl::NV> lastHost{};      // audio thread: last value applied from the host
+    std::array<std::array<double, NHP>, bxl::NV> gestEnd{};      // message thread: when a slider gesture from the UI ends (ms)
+    void setFromUi(int v, int hp, double value);         // a slider moved in the plugin UI → the host parameter (with a touch gesture)
+    void endUiGestures();                                // called by the editor timer
+    static int hostIndexOfParam(int pid);                // PARAMS index → host slot (-1: not a host parameter)
     int editorH = 0;                                     // last height the UI asked for (not saved)
     int lanesOn() { const auto u = peekUi(); int n = 0; for (const auto& v : u.v) n += v.on ? 1 : 0; return std::max(1, n); }
     void setTrigInput(const juce::String& name) { const juce::SpinLock::ScopedLockType lk(trigInLock); trigIn = name; trigInSet = true; }

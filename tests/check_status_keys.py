@@ -4,7 +4,7 @@ import re, sys
 js = open('tools/bridge.js').read(); cpp = open('Source/PluginEditor.cpp').read()
 sent = set(re.findall(r'setProperty\("(\w+)"', cpp))
 read = set()
-for fn in ('onStatus', 'trigStatus', 'laneStatus'):
+for fn in ('onStatus', 'trigStatus', 'laneStatus', 'panStatus'):
     m = re.search(r'function ' + fn + r'\(s\) \{(.*?)\n\}', js, re.S)
     if not m: print('missing function', fn); sys.exit(1)
     read |= set(re.findall(r'\b(?:s|x|st|vs|d)\.(\w+)', m.group(1)))

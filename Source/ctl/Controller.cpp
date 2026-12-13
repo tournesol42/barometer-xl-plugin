@@ -126,16 +126,33 @@ void Controller::userAction(int v, Action a) {
 }
 void Controller::doAction(VoiceCtl& vo, const Action& a) {
     if (!a.k) { rateKey(vo, a.r); return; }
+    if (a.k == LOOP_K) { setLoop(vo.v, a.ls, a.le); return; }   // a recorded bracket move
     runCommand(vo, a.k, a.up);
     if (a.up) return;
     if (a.k == 'M') vo.microOffAt = a.seq && vo.micro ? nowMs + 3000 : -1;              // sequencer: MICRO lasts at most 3 s
     if (a.k == 'L') vo.loopBackAt = a.seq ? nowMs + 2000 + rnd() * 2000 : -1;           // sequencer: back to the full loop after 2–4 s
+}
+void Controller::setPan(int v, double pos) {
+    if (v < 0 || v >= NV) return; VoiceCtl& vo = vc[v];
+    vo.panPos = std::max(-1.0, std::min(1.0, pos));
+    vo.params[PR_PANL] = std::max(-1.0, std::min(1.0, vo.panPos - vo.panSpread)); sendParam(vo, PR_PANL);
+    vo.params[PR_PANR] = std::max(-1.0, std::min(1.0, vo.panPos + vo.panSpread)); sendParam(vo, PR_PANR);
+}
+void Controller::userSetLoop(int v, double s, double e) {
+    setLoop(v, s, e);
+    VoiceCtl& vo = vc[v];
+    if (!vo.gs.rec || mode != MODE_TAPE) return;
+    vo.pendLS = vo.loopS; vo.pendLE = vo.loopE;
+    if (nowMs - vo.lastLoopLog >= 20) { Action a; a.k = LOOP_K; a.ls = vo.loopS; a.le = vo.loopE; gestLog(vo, a); vo.lastLoopLog = nowMs; vo.loopPend = false; }
+    else vo.loopPend = true;                                  // logged when 20 ms have passed (the last position is never lost)
 }
 void Controller::homeLoop(VoiceCtl& vo) { setLoop(vo.v, vo.home[0], vo.home[1], true); vo.loopBars = vo.homeBars; vo.loopBackAt = -1; }
 void Controller::laneTimers() {
     for (auto& vo : vc) {
         if (vo.microOffAt >= 0 && nowMs >= vo.microOffAt) { vo.microOffAt = -1; if (vo.micro) { Action a; a.k = 'M'; doAction(vo, a); } }
         if (vo.loopBackAt >= 0 && nowMs >= vo.loopBackAt) homeLoop(vo);
+        if (vo.loopPend && nowMs - vo.lastLoopLog >= 20) { vo.loopPend = false; vo.lastLoopLog = nowMs;
+            if (vo.gs.rec) { Action a; a.k = LOOP_K; a.ls = vo.pendLS; a.le = vo.pendLE; gestLog(vo, a); } }
     }
 }
 
@@ -192,7 +209,7 @@ void Controller::laneOn(int v, bool on) {
     if (!on) {                                                  // stop everything on it; the tape stays
         if (vo.trig.held) { if (vo.trig.heldClock) clockKey(v, vo.trig.held, false); else { Action a; a.k = vo.trig.held; a.up = true; userAction(v, a); } vo.trig.held = 0; }
         if (vo.seq.active) settle(vo);
-        vo.gs.play = false; vo.gs.rec = false; vo.nq = 0; vo.recHoldAt = -1;
+        vo.gs.play = false; vo.gs.rec = false; vo.gs.dub = false; vo.nq = 0; vo.recHoldAt = -1;
         if (vo.thrArmed) { vo.thrArmed = false; eng(vo).thrArm(false); }
         vo.recArm = ARM_NONE; vo.hasStopAt = false;
         if (vo.rec) setRec(vo, false);
@@ -294,14 +311,21 @@ void Controller::gestLog(VoiceCtl& vo, const Action& a, int tickNow) {
     Gest& g = vo.gs;
     if (!g.rec || g.nev >= (int)g.ev.size()) return;
     GestEv e; e.a = a;
-    if (g.quant) e.tk = std::max(0, (tickNow < 0 ? tick : tickNow) - g.startT);
+    if (g.dub) {                                              // overdub: at the loop's current position; skip its next pass (just played live)
+        if (g.quant) { if (g.lenT <= 0) return; const int d = (tickNow < 0 ? tick : tickNow) - g.startT; e.tk = ((d % g.lenT) + g.lenT) % g.lenT; }
+        else { if (g.len <= 0) return; e.t = std::fmod(nowMs - g.start, g.len); }
+        e.skip1 = true;
+    }
+    else if (g.quant) e.tk = std::max(0, (tickNow < 0 ? tick : tickNow) - g.startT);
     else e.t = nowMs - g.t0;
     g.ev[(size_t)g.nev++] = e;
 }
 void Controller::toggleGestRec(int v) {
     VoiceCtl& vo = vc[v]; Gest& g = vo.gs;
+    if (!g.rec && g.play && g.nev) { g.rec = true; g.dub = true; return; }   // playing: overdub into the loop
+    if (g.rec && g.dub) { g.rec = false; g.dub = false; return; }            // end the overdub (keeps playing)
     if (!g.rec) {
-        g.rec = true; g.play = false; g.nev = 0;
+        g.rec = true; g.play = false; g.nev = 0; g.dub = false;
         g.quant = clockAlive();
         if (g.quant) { const int d = DIVS[vo.div].t; g.startT = (int)std::ceil((double)tick / d) * d; }
         else g.t0 = nowMs;
@@ -365,8 +389,10 @@ void Controller::update(double now) {
         Gest& g = vo.gs;
         if (!g.play || g.quant || g.len <= 0) continue;
         const double pos = std::fmod(nowMs - g.start, g.len);
-        if (pos >= g.last) { for (int i = 0; i < g.nev; i++) { const auto& e = g.ev[(size_t)i]; if (e.t >= g.last && e.t < pos) doAction(vo, e.a); } }
-        else { for (int i = 0; i < g.nev; i++) { const auto& e = g.ev[(size_t)i]; if (e.t >= g.last || e.t < pos) doAction(vo, e.a); } }
+        for (int i = 0; i < g.nev; i++) { auto& e = g.ev[(size_t)i];
+            if (!(pos >= g.last ? (e.t >= g.last && e.t < pos) : (e.t >= g.last || e.t < pos))) continue;
+            if (e.skip1) { e.skip1 = false; continue; }
+            doAction(vo, e.a); }
         g.last = pos;
     }
 }
@@ -389,7 +415,7 @@ void Controller::clockTick(int t) {
         Gest& g = vo.gs;
         if (g.play && g.quant && g.lenT && t >= g.startT) {
             const int pos = (t - g.startT) % g.lenT;
-            for (int i = 0; i < g.nev; i++) if (g.ev[(size_t)i].tk == pos) doAction(vo, g.ev[(size_t)i].a);
+            for (int i = 0; i < g.nev; i++) { auto& e = g.ev[(size_t)i]; if (e.tk != pos) continue; if (e.skip1) { e.skip1 = false; continue; } doAction(vo, e.a); }
         }
     }
     tick = t + 1;

@@ -12,9 +12,50 @@ BarometerProcessor::BarometerProcessor()
     grid->onKey = [this](int x, int y, bool down) { push({ down ? 1 : 0, C_GRID_KEY, (double)x, (double)y }); };
     grid->getLeds = [this](uint8_t* L) { const juce::SpinLock::ScopedLockType lk(uiLock); std::memcpy(L, ui.leds, 128); };
     startTimer(2000); timerCallback();
+    // host parameters, 11 per lane ("L1 Filter" …); ranges as the sliders in the UI
+    struct HP { const char* id; const char* name; int pid; float lo, hi, def; };
+    static const HP hp[NHP] = {
+        { "level", "Level", bxl::PR_VOLUME, 0, 1, 0.8f }, { "reclevel", "Rec Level", bxl::PR_RECLEVEL, 0, 1, 1 }, { "overdub", "Overdub", bxl::PR_PRE, 0, 1, 1 },
+        { "filter", "Filter", bxl::PR_FILTER, 0, 1, 1 }, { "pan", "Pan", -1, -1, 1, 0 }, { "quality", "Quality", bxl::PR_QUALITY, 0, 1, 0 },
+        { "rateslew", "Rate Slew", bxl::PR_RATESLEW, 0, 2, 0.1f }, { "fade", "Fade", bxl::PR_FADE, 0, 1, 0.05f },
+        { "envthr", "Env Thr", bxl::PR_ENVTHR, -60, 0, -40 }, { "envatk", "Env Atk", bxl::PR_ENVATK, 0, 1, 0.303f }, { "envrel", "Env Rel", bxl::PR_ENVREL, 0, 1, 0.667f } };
+    auto sec = [](double s) { return s < 1 ? juce::String(s * 1000, 0) + " ms" : juce::String(s, 2) + " s"; };
+    for (int v = 0; v < bxl::NV; v++) for (int i = 0; i < NHP; i++) {
+        const auto& d = hp[i];
+        std::function<juce::String(float, int)> txt;
+        switch (i) {
+            case 3: txt = [](float x, int) { const double hz = 20 * std::pow(1000.0, (double)x); return hz < 1000 ? juce::String(hz, 0) + " Hz" : juce::String(hz / 1000, 1) + " kHz"; }; break;
+            case 4: txt = [](float x, int) { const int p = juce::roundToInt(std::abs(x) * 100); return p == 0 ? juce::String("C") : (x < 0 ? "L" : "R") + juce::String(p); }; break;
+            case 6: case 7: txt = [](float x, int) { return juce::String(x, 2) + " s"; }; break;
+            case 8: txt = [](float x, int) { return juce::String(x, 1) + " dB"; }; break;
+            case 9: txt = [sec](float x, int) { return sec(0.001 * std::pow(2000.0, (double)x)); }; break;
+            case 10: txt = [sec](float x, int) { return sec(0.01 * std::pow(1000.0, (double)x)); }; break;
+            default: txt = [](float x, int) { return juce::String(x, 2); }; break;
+        }
+        auto* p = new juce::AudioParameterFloat(juce::ParameterID{ "l" + juce::String(v + 1) + "_" + d.id, 1 }, "L" + juce::String(v + 1) + " " + d.name,
+                                                juce::NormalisableRange<float>(d.lo, d.hi, 0.0f), d.def, juce::AudioParameterFloatAttributes().withStringFromValueFunction(txt));
+        addParameter(p); hostP[(size_t)v][(size_t)i] = p; lastHost[(size_t)v][(size_t)i] = std::numeric_limits<float>::quiet_NaN();
+    }
+}
+int BarometerProcessor::hostIndexOfParam(int pid) {
+    static const int map[bxl::NUM_PARAMS] = { 0, 1, 2, 3, -1, -1, 5, 6, 7, 8, 9, 10 };   // panL / panR → the PAN fader (slot 4)
+    return pid >= 0 && pid < bxl::NUM_PARAMS ? map[pid] : -1;
+}
+void BarometerProcessor::setFromUi(int v, int i, double value) {
+    if (v < 0 || v >= bxl::NV || i < 0 || i >= NHP) return;
+    auto* p = hostP[(size_t)v][(size_t)i];
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (gestEnd[(size_t)v][(size_t)i] <= 0) p->beginChangeGesture();
+    gestEnd[(size_t)v][(size_t)i] = now + 300;                       // the touch ends 300 ms after the last move
+    p->setValueNotifyingHost(p->convertTo0to1((float)value));
+}
+void BarometerProcessor::endUiGestures() {
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    for (int v = 0; v < bxl::NV; v++) for (int i = 0; i < NHP; i++) { auto& g = gestEnd[(size_t)v][(size_t)i]; if (g > 0 && now >= g) { g = 0; hostP[(size_t)v][(size_t)i]->endChangeGesture(); } }
 }
 BarometerProcessor::~BarometerProcessor() { stopTimer(); grid.reset(); for (auto& m : midiIns) m->stop(); }
 void BarometerProcessor::timerCallback() {
+    endUiGestures();
     // MIDI fader mapping: restore once the engine exists, save when it changes (encoded as ch*128+cc, −1 = none)
     if (ctl) {
         const UiState u = peekUi(); const int now = u.dly.o.hasMap ? u.dly.o.mapCh * 128 + u.dly.o.mapCc : -1;
@@ -95,11 +136,12 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_GPLAY: C.toggleGestPlay(v); break;
         case C_DIV: C.cycleDiv(v, (int)c.a); break;
         case C_PARAM: C.setParam(v, (int)c.a, c.b); break;
-        case C_SETLOOP: C.setLoop(v, c.a, c.b); break;
+        case C_SETLOOP: C.userSetLoop(v, c.a, c.b); break;
         case C_SETLOOP_SNAP: C.setLoopSnap(v, c.a, c.b); break;
         case C_LANE_ON: C.laneOn(v, c.a > 0.5); break;
         case C_OCT: C.setOct(v, (int)std::lround(c.a)); break;
         case C_EX: C.toggleEx(v, c.a > 0.5, (int)std::lround(c.b)); break;
+        case C_PAN: C.setPan(v, c.a); break;
         case C_QUANT: C.setQuant(c.a != 0); break;
         case C_SEND: C.dlySetSend(v, c.a); break;
         case C_MON: monOn = c.a != 0; monLvl = c.b; break;
@@ -148,12 +190,22 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     C.update((double)sampleClock / sr * 1000);
     if (hasPendingLoad) {                                        // restore a saved state (from the set)
         const juce::SpinLock::ScopedTryLockType lk(loadLock);
-        if (lk.isLocked()) { hasPendingLoad = false; bxlstate::apply(C, pendingLoad, monOn, monLvl); monG = monOn ? (float)monLvl : 0.f; }
+        if (lk.isLocked()) { hasPendingLoad = false; bxlstate::apply(C, pendingLoad, monOn, monLvl); monG = monOn ? (float)monLvl : 0.f;
+            for (int v = 0; v < NVX; v++) for (int i = 0; i < NHP; i++) lastHost[(size_t)v][(size_t)i] = hostP[(size_t)v][(size_t)i]->get(); }   // the set's exact values win; the host parameters only show them
     }
     { int s1, n1, s2, n2; fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
       for (int i = 0; i < n1; i++) apply(cmds[(size_t)(s1 + i)]);
       for (int i = 0; i < n2; i++) apply(cmds[(size_t)(s2 + i)]);
       fifo.finishedRead(n1 + n2); }
+    // host parameters (automation, or a UI slider via setFromUi) → the lanes; only on change, so the engine's own modulations stay
+    for (int v = 0; v < NVX; v++) for (int i = 0; i < NHP; i++) {
+        const float x = hostP[(size_t)v][(size_t)i]->get(); float& last = lastHost[(size_t)v][(size_t)i];
+        if (x == last) continue;
+        last = x;
+        if (i == 4) C.setPan(v, x);
+        else { static const int pid[NHP] = { bxl::PR_VOLUME, bxl::PR_RECLEVEL, bxl::PR_PRE, bxl::PR_FILTER, -1, bxl::PR_QUALITY, bxl::PR_RATESLEW, bxl::PR_FADE, bxl::PR_ENVTHR, bxl::PR_ENVATK, bxl::PR_ENVREL };
+               C.setParam(v, pid[i], x); }
+    }
     // MIDI CC: from the host (MIDI routed to the plugin) and from any MIDI input on the computer
     for (const auto m : midi) { const auto mm = m.getMessage(); if (mm.isController()) C.midiCC(0xB0 | (mm.getChannel() - 1), mm.getControllerNumber(), mm.getControllerValue()); }
     { int s1, n1, s2, n2; ccFifo.prepareToRead(ccFifo.getNumReady(), s1, n1, s2, n2);
@@ -244,7 +296,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
-        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock;
+        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub;
     }
     ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;
@@ -318,6 +370,14 @@ void BarometerProcessor::setStateInformation(const void* data, int size) {
     if (!t.isValid()) return;
     if (t.hasProperty("json")) {
         const auto st = juce::JSON::parse(t["json"].toString());
+        if (auto* lanes = st["lanes"].getArray())               // host parameters show the loaded sliders (automation starts from them)
+            for (int v = 0; v < juce::jmin(bxl::NV, lanes->size()); v++) {
+                const auto& x = (*lanes)[v]; auto* ps = x["params"].getArray(); if (!ps || ps->size() < bxl::NUM_PARAMS) continue;
+                for (int pid = 0; pid < bxl::NUM_PARAMS; pid++) { const int i = hostIndexOfParam(pid); if (i >= 0) { auto* p = hostP[(size_t)v][(size_t)i]; p->setValueNotifyingHost(p->convertTo0to1((float)(double)(*ps)[pid])); } }
+                double pan = 0.5 * ((double)(*ps)[bxl::PR_PANL] + (double)(*ps)[bxl::PR_PANR]);
+                if (auto* pa = x["pan"].getArray(); pa && pa->size() == 2) pan = (*pa)[0];
+                hostP[(size_t)v][4]->setValueNotifyingHost(hostP[(size_t)v][4]->convertTo0to1((float)pan));
+            }
         { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
         hasPendingLoad = true;                                   // control state: applied at the start of the next audio block
     }

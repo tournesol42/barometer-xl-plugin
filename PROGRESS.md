@@ -171,6 +171,21 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   (tests/dsp_seam.cpp). CLOCK jumps keep the 3 ms fade-in.
 - Smoke: 111 checks (clicks, seam, slew added).
 
+## Session 15 — automation, PAN fader, G·REC brackets + overdub (2026-12-13)
+- Host parameters (Ableton Configure/automation): 11 per lane, 44 in all — "L1 Level", Rec Level, Overdub, Filter,
+  Pan, Quality, Rate Slew, Fade, Env Thr/Atk/Rel (ids l1_level …, version 1), with readable values (Hz, s, dB, L/C/R).
+  UI slider → editor → setValueNotifyingHost with a touch gesture (ends 300 ms after the last move) → audio thread
+  applies on change; automation the same way. Engine-side modulations (playground) are not overwritten: only changes
+  are applied. Loading a set: host parameters are set to its sliders first, then the set's exact values win (lastHost
+  synced after the load — host floats would otherwise nudge 0.37 → 0.3700000047).
+- PAN: one fader per lane (−1 L … C … +1 R) replaces PAN L / PAN R in the UI; heads at pos ∓ spread (panPos /
+  panSpread, saved; old sets: pos = mean, spread = half the difference). C = the old default (−0.5 / +0.5).
+- TAPE: G·REC records bracket drags (LOOP_K actions with ls/le, ≤ 50/s, last position always logged) and Shift+drag
+  between the brackets moves the whole loop (same length). Events 512 → 4096.
+- G·REC overdub: pressed while the gesture loop plays → adds into it (same length; an added event skips its next pass
+  once, it was played live). Pressed again → ends the overdub. Stopped → new recording as before.
+- State v7. Smoke: 120 checks. UI mock + real window (PAN fader, panel) checked.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

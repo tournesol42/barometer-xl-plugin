@@ -13,6 +13,8 @@ BarometerEditor::BarometerEditor(BarometerProcessor& p) : AudioProcessorEditor(&
         .withEventListener("cmd", [this](juce::var v) {
             Cmd c; c.voice = (int)v.getProperty("v", 0); c.type = (int)v.getProperty("t", 0);
             c.a = (double)v.getProperty("a", 0.0); c.b = (double)v.getProperty("b", 0.0);
+            if (c.type == C_PARAM) { const int i = BarometerProcessor::hostIndexOfParam((int)c.a); if (i >= 0) { proc.setFromUi(c.voice, i, c.b); return; } }   // via the host parameter (automation sees it)
+            if (c.type == C_PAN) { proc.setFromUi(c.voice, 4, c.a); return; }
             proc.push(c);
         })
         .withEventListener("trigIn", [this](juce::var v) { proc.setTrigInput(v.getProperty("name", "").toString()); })
@@ -44,6 +46,7 @@ std::optional<juce::WebBrowserComponent::Resource> BarometerEditor::getResource(
 #endif
 
 void BarometerEditor::timerCallback() {
+    proc.endUiGestures();
 #if BXL_WEB_UI
     const UiState u = proc.readUi();
     juce::DynamicObject::Ptr o = new juce::DynamicObject();
@@ -75,7 +78,7 @@ void BarometerEditor::timerCallback() {
         x->setProperty("queued", juce::String(v.queued)); x->setProperty("ckQueued", juce::String(v.ckQueued));
         x->setProperty("seqI", v.seqI); x->setProperty("seqN", v.seqN); x->setProperty("seqPending", v.seqPending);
         x->setProperty("seqStep", v.seqStep >= 0 ? juce::String(bxl::STEP_NAMES[v.seqStep]) : juce::String());
-        x->setProperty("trig", juce::Array<juce::var>{ v.trig.on, v.trig.dir, v.trig.ch, v.trig.pos }); x->setProperty("oct", v.oct); x->setProperty("exT", (int)v.exTape); x->setProperty("exC", (int)v.exClock);
+        x->setProperty("trig", juce::Array<juce::var>{ v.trig.on, v.trig.dir, v.trig.ch, v.trig.pos }); x->setProperty("oct", v.oct); x->setProperty("pan", v.panPos); x->setProperty("dub", v.gDub); x->setProperty("exT", (int)v.exTape); x->setProperty("exC", (int)v.exClock);
         if (proc.audioRan()) { x->setProperty("on", v.on); x->setProperty("beat", v.beat); }   // before the first audio block the UI state is still empty
         vs.add(juce::var(x.get()));
     }

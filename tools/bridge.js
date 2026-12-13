@@ -132,7 +132,7 @@ function onStatus(s) {
   const o = d.o; D.o.sp = [o.sp, o.sp]; D.o.raw = [o.raw, o.raw]; D.o.flip = [o.flip, o.flip]; D.o.mul = [o.mul, o.mul]; D.o.lock = o.lock; D.o.slew = o.slew;
   D.o.notes = o.notes; D.o.learn = o.learn ? 0 : -1; D.o.map = o.map >= 0 ? [{ cc: o.map }] : [];
 }
-if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); laneStatus(s); });   // trigStatus: the sequencer controls (below)
+if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); laneStatus(s); panStatus(s); wireLoopMove(); });   // trigStatus: the sequencer controls (below)
 
 // playground: levels and flashes come from the plugin
 drawPlayground = () => {
@@ -331,4 +331,51 @@ showLanes();
 function showEx() {
   document.querySelectorAll('#keys .key').forEach(k => k.classList.toggle('ex', !!((EXT[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
   document.querySelectorAll('#ckeys .key').forEach(k => k.classList.toggle('ex', !!((EXC[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+}
+
+// ── PAN: one fader per lane (L … C … R) in place of PAN L / PAN R; the heads keep their spread around it ──
+const PAN = [0, 0, 0, 0];
+const fmtPan = x => { const p = Math.round(Math.abs(x) * 100); return p === 0 ? 'C' : (x < 0 ? 'L' : 'R') + p; };
+function setupPan() {
+  V.forEach(vo => {
+    const r = document.getElementById(`s${vo.v}-panR`); if (r) r.closest('.srow').style.display = 'none';
+    const l = document.getElementById(`s${vo.v}-panL`); if (!l || l.dataset.pan) return;
+    l.dataset.pan = '1'; l.title = 'Pan: L … C … R (both heads move together, keeping their spread)';
+    const lab = l.closest('.srow').querySelector('label'); if (lab) lab.textContent = 'PAN';
+    l.value = PAN[vo.v]; const o = document.getElementById(`o${vo.v}-panL`); if (o) o.textContent = fmtPan(PAN[vo.v]);
+  });
+}
+{ const plainSetParam = setParam;
+  setParam = (vo, id, val) => {
+    if (id === 'panL') { PAN[vo.v] = val; const o = document.getElementById(`o${vo.v}-panL`); if (o) o.textContent = fmtPan(val); tx('C_PAN', vo.v, val); return; }
+    plainSetParam(vo, id, val);
+  }; }
+function panStatus(s) {
+  setupPan();
+  if (s.voices) s.voices.forEach((x, v) => {
+    if (x.pan === undefined) return; PAN[v] = x.pan;
+    const l = document.getElementById(`s${v}-panL`); if (l && document.activeElement !== l) { l.value = x.pan; }
+    const o = document.getElementById(`o${v}-panL`); if (o && document.activeElement !== l) o.textContent = fmtPan(x.pan);
+  });
+}
+
+// ── TAPE: Shift+drag between the brackets moves the whole loop (same length); G·REC records it like a bracket drag ──
+function wireLoopMove() {
+  V.forEach(vo => {
+    const cv = document.getElementById('w' + vo.v); if (!cv || cv.dataset.move) return; cv.dataset.move = '1';
+    let mv = null;
+    const sec = e => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vo.view; };
+    const pxOf = (e, t) => { const r = cv.getBoundingClientRect(); return t / vo.view * r.width - (e.clientX - r.left); };
+    cv.addEventListener('pointerdown', e => {
+      if (!e.shiftKey || S.mode !== 'tape') return;
+      const t = sec(e), s = vo.params.loopS, en = vo.params.loopE;
+      if (t <= s || t >= en || Math.abs(pxOf(e, s)) < 8 || Math.abs(pxOf(e, en)) < 8) return;   // on a bracket: the bracket drag
+      mv = { off: t - s, len: en - s }; vo.dragging = true; cv.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
+    }, true);
+    cv.addEventListener('pointermove', e => {
+      if (!mv) return; e.stopImmediatePropagation();
+      const s = Math.max(0, Math.min(MAX_LOOP - mv.len, sec(e) - mv.off)); setLoop(vo, s, s + mv.len);
+    }, true);
+    cv.addEventListener('pointerup', e => { if (mv) { mv = null; vo.dragging = false; e.stopImmediatePropagation(); } }, true);
+  });
 }

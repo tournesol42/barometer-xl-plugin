@@ -46,14 +46,16 @@ var capture(const bxl::Controller& c, bool monOn, double monLvl) {
         { // CLOCK: save the base speed, not the speed HALF/DBL or PITCH L/R happen to give right now (CLOCK resets those on load)
             const double r0 = vo.ck.r0;
             if (c.mode == bxl::MODE_CLOCK) x->setProperty("hr", juce::Array<var>{ r0, r0 }); else x->setProperty("hr", arr(vo.hr, 2)); } x->setProperty("bpos", vo.bpos); x->setProperty("div", vo.div); x->setProperty("envOn", vo.envOn);
-        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig)); x->setProperty("on", vo.on); x->setProperty("oct", vo.oct); x->setProperty("exT", (int)vo.exTape); x->setProperty("exC", (int)vo.exClock);
+        x->setProperty("armed", vo.armed); x->setProperty("pressure", vo.pressure); x->setProperty("trig", trigGet(vo.trig)); x->setProperty("on", vo.on); x->setProperty("pan", juce::Array<var>{ vo.panPos, vo.panSpread }); x->setProperty("oct", vo.oct); x->setProperty("exT", (int)vo.exTape); x->setProperty("exC", (int)vo.exClock);
         auto ck = obj(); ck->setProperty("nv", vo.ck.nv); ck->setProperty("dot", vo.ck.dot); ck->setProperty("tri", vo.ck.tri);
         ck->setProperty("qi", vo.ck.qi); ck->setProperty("glide", vo.ck.glide); x->setProperty("ck", var(ck.get()));
         auto g = obj(); const auto& gs = vo.gs;
         g->setProperty("quant", gs.quant); g->setProperty("play", gs.play); g->setProperty("len", gs.len); g->setProperty("lenT", gs.lenT);
         juce::Array<var> ev;
         for (int i = 0; i < gs.nev; i++) { const auto& e = gs.ev[(size_t)i]; auto o = obj();
-            o->setProperty("k", (int)e.a.k); o->setProperty("up", e.a.up); o->setProperty("r", e.a.r); o->setProperty("t", e.t); o->setProperty("tk", e.tk); ev.add(var(o.get())); }
+            o->setProperty("k", (int)e.a.k); o->setProperty("up", e.a.up); o->setProperty("r", e.a.r); o->setProperty("t", e.t); o->setProperty("tk", e.tk);
+            if (e.a.k == bxl::LOOP_K) { o->setProperty("ls", e.a.ls); o->setProperty("le", e.a.le); }
+            ev.add(var(o.get())); }
         g->setProperty("ev", ev); x->setProperty("gest", var(g.get()));
         lanes.add(var(x.get()));
     }
@@ -91,6 +93,8 @@ void apply(bxl::Controller& c, const var& st, bool& monOn, double& monLvl) {
         for (int v = 0; v < bxl::NV && v < lanes->size(); v++) {
             const var& x = (*lanes)[v]; auto& vo = c.vc[v];
             getArr(x["params"], vo.params, bxl::NUM_PARAMS);
+            if (auto* pa = x["pan"].getArray(); pa && pa->size() == 2) { vo.panPos = (*pa)[0]; vo.panSpread = (*pa)[1]; }
+            else { vo.panPos = 0.5 * (vo.params[bxl::PR_PANL] + vo.params[bxl::PR_PANR]); vo.panSpread = 0.5 * (vo.params[bxl::PR_PANR] - vo.params[bxl::PR_PANL]); }   // sets from before the PAN fader
             for (int p = 0; p < bxl::NUM_PARAMS; p++) vo.params[p] = juce::jlimit(bxl::PARAMS[p].min, bxl::PARAMS[p].max, vo.params[p]);
             double lp[2] = { vo.loopS, vo.loopE }; getArr(x["loop"], lp, 2); vo.loopS = lp[0]; vo.loopE = lp[1];
             getArr(x["home"], vo.home, 2); vo.loopBars = x.getProperty("loopBars", 0); vo.homeBars = x.getProperty("homeBars", 0);
@@ -104,9 +108,11 @@ void apply(bxl::Controller& c, const var& st, bool& monOn, double& monLvl) {
             if (ck.isObject()) { vo.ck.nv = juce::jlimit(0, 5, (int)ck["nv"]); vo.ck.dot = ck["dot"]; vo.ck.tri = ck["tri"]; vo.ck.qi = juce::jlimit(0, 6, (int)ck["qi"]); vo.ck.glide = juce::jlimit(0, 2, (int)ck["glide"]); }
             const var& g = x["gest"];
             if (g.isObject()) {
-                auto& gs = vo.gs; gs.rec = false; gs.quant = g["quant"]; gs.play = g["play"]; gs.len = g["len"]; gs.lenT = g["lenT"]; gs.nev = 0;
+                auto& gs = vo.gs; gs.rec = false; gs.dub = false; gs.quant = g["quant"]; gs.play = g["play"]; gs.len = g["len"]; gs.lenT = g["lenT"]; gs.nev = 0;
                 if (auto* ev = g["ev"].getArray()) for (const auto& e : *ev) { if (gs.nev >= (int)gs.ev.size()) break;
-                    bxl::GestEv ge; ge.a.k = (char)(int)e["k"]; ge.a.up = e["up"]; ge.a.r = e["r"]; ge.t = e["t"]; ge.tk = e["tk"]; gs.ev[(size_t)gs.nev++] = ge; }
+                    bxl::GestEv ge; ge.a.k = (char)(int)e["k"]; ge.a.up = e["up"]; ge.a.r = e["r"]; ge.t = e["t"]; ge.tk = e["tk"];
+                    if (ge.a.k == bxl::LOOP_K) { ge.a.ls = e["ls"]; ge.a.le = e["le"]; }
+                    gs.ev[(size_t)gs.nev++] = ge; }
                 if (!gs.nev) gs.play = false;
                 gs.start = c.nowMs; gs.last = 0; gs.startT = 0;
             }

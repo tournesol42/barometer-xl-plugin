@@ -27,12 +27,13 @@ struct ParamDef { const char* id; double min, max, def; };
 extern const ParamDef PARAMS[NUM_PARAMS];
 
 // an "action": a command key (k != 0, up = key released) or a rate index (k == 0)
-struct Action { char k = 0; bool up = false; int r = 0; bool seq = false; };   // seq: fired by the MIDI sequencer (M / L time out)
+struct Action { char k = 0; bool up = false; int r = 0; bool seq = false; double ls = 0, le = 0; };   // seq: fired by the MIDI sequencer (M / L time out)
+constexpr char LOOP_K = 1;   // an action that sets the loop brackets (ls, le in tape seconds): bracket drags recorded by G·REC
 
-struct GestEv { Action a; double t = 0; int tk = 0; };
+struct GestEv { Action a; double t = 0; int tk = 0; bool skip1 = false; };   // skip1: just overdubbed (it was played live) — skip its next pass once
 struct Gest {
-    bool rec = false, play = false, quant = false;
-    std::array<GestEv, 512> ev; int nev = 0;
+    bool rec = false, play = false, quant = false, dub = false;   // dub: G·REC pressed while playing → add to the loop
+    std::array<GestEv, 4096> ev; int nev = 0;
     double len = 0, t0 = 0, start = 0, last = 0; int lenT = 0, startT = 0;
 };
 
@@ -107,6 +108,8 @@ struct VoiceCtl {
     Gest gs;
     // STOCHASTIC
     bool trigPend = false; int trigCell = -1; double trigCellT0 = 0;   // STOCH sequencer: trigger waiting for the DIV tick; its held cell
+    double panPos = 0, panSpread = 0.5;               // the PAN fader: both heads around panPos, ±panSpread (the old L/R pan, kept)
+    double lastLoopLog = -1e9; bool loopPend = false; double pendLS = 0, pendLE = 0;   // G·REC bracket moves, ≤ 50 per second
     double microOffAt = -1, loopBackAt = -1;          // sequencer-fired M / L: when they end (ms), -1 = no timer
     uint32_t exTape = 0, exClock = 0;                 // Shift+click: command keys switched off on this lane (bit = index in COMMAND_KEYS / CLOCK_KEYS)
     int oct = 0;                                      // OCT −2…+2: every speed on the lane ×2^oct (all modes)
@@ -129,6 +132,8 @@ public:
     void laneOn(int v, bool on);
     void setOct(int v, int oct);
     void toggleEx(int v, bool clock, int idx);
+    void setPan(int v, double pos);                 // PAN fader −1 (L) … 0 (C) … +1 (R)
+    void userSetLoop(int v, double s, double e);    // brackets dragged by hand: G·REC records it (TAPE)
     void homeLoop(VoiceCtl& vo);                     // back to the original loop (recorded / last dragged)
     void laneTimers();
     bool excluded(const VoiceCtl& vo, char k, bool clock) const;

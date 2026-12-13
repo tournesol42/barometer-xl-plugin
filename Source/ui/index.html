@@ -2075,7 +2075,7 @@ requestAnimationFrame(draw);
 // browser's drawing code (lanes, reels, waveforms, keys, playground, delay panel) runs unchanged.
 window.setInterval = window.__realSetInterval;
 const BE = window.__JUCE__ && window.__JUCE__.backend;
-const CMD = { C_ACTION: 1, C_RATEKEY: 2, C_PLAY_TOGGLE: 3, C_REC_DOWN: 4, C_REC_UP: 5, C_CLR_DOWN: 6, C_CLR_UP: 7, C_ENV: 8, C_GREC: 9, C_GPLAY: 10, C_DIV: 11, C_PARAM: 12, C_SETLOOP: 13, C_QUANT: 14, C_SEND: 15, C_MON: 16, C_DLY_DIV_UNUSED: 17, C_DLY_FB: 18, C_DLY_ENGINE_UNUSED: 19, C_DLY_OTIS_RATE_UNUSED: 20, C_MODE: 21, C_PG: 22, C_ARM: 23, C_PRESSURE: 24, C_CK_KEY: 25, C_CK_NOTE: 26, C_DLY_DIV: 27, C_DLY_LINK: 28, C_DLY_FBJ: 29, C_DLY_FLT: 30, C_DLY_CLR: 31, C_DLY_GLIDE: 32, C_DLY_FREE: 33, C_DLY_FT: 34, C_SNAP_DOWN: 35, C_SNAP_UP: 36, C_DLY_GREC: 37, C_DLY_GPLAY: 38, C_OT_SPEED: 39, C_OT_SEMI: 40, C_OT_NOTE: 41, C_OT_FLIP: 42, C_OT_MUL: 43, C_OT_LOCK: 44, C_OT_SLEW: 45, C_OT_LEARN: 46, C_OT_MAP: 47, C_GRID_KEY: 48, C_CLR_NOW: 49, C_DLY_GREC_RAW: 50, C_TAPE_LOADED: 51, C_TRIG: 52, C_SETLOOP_SNAP: 53, C_LANE_ON: 54, C_OCT: 55, C_EX: 56 };
+const CMD = { C_ACTION: 1, C_RATEKEY: 2, C_PLAY_TOGGLE: 3, C_REC_DOWN: 4, C_REC_UP: 5, C_CLR_DOWN: 6, C_CLR_UP: 7, C_ENV: 8, C_GREC: 9, C_GPLAY: 10, C_DIV: 11, C_PARAM: 12, C_SETLOOP: 13, C_QUANT: 14, C_SEND: 15, C_MON: 16, C_DLY_DIV_UNUSED: 17, C_DLY_FB: 18, C_DLY_ENGINE_UNUSED: 19, C_DLY_OTIS_RATE_UNUSED: 20, C_MODE: 21, C_PG: 22, C_ARM: 23, C_PRESSURE: 24, C_CK_KEY: 25, C_CK_NOTE: 26, C_DLY_DIV: 27, C_DLY_LINK: 28, C_DLY_FBJ: 29, C_DLY_FLT: 30, C_DLY_CLR: 31, C_DLY_GLIDE: 32, C_DLY_FREE: 33, C_DLY_FT: 34, C_SNAP_DOWN: 35, C_SNAP_UP: 36, C_DLY_GREC: 37, C_DLY_GPLAY: 38, C_OT_SPEED: 39, C_OT_SEMI: 40, C_OT_NOTE: 41, C_OT_FLIP: 42, C_OT_MUL: 43, C_OT_LOCK: 44, C_OT_SLEW: 45, C_OT_LEARN: 46, C_OT_MAP: 47, C_GRID_KEY: 48, C_CLR_NOW: 49, C_DLY_GREC_RAW: 50, C_TAPE_LOADED: 51, C_TRIG: 52, C_SETLOOP_SNAP: 53, C_LANE_ON: 54, C_OCT: 55, C_EX: 56, C_PAN: 57 };
 const tx = (t, v = 0, a = 0, b = 0) => { if (BE) BE.emitEvent('cmd', { t: CMD[t], v, a, b }); };
 const MODES = ['tape', 'stoch', 'clock'];
 
@@ -2203,7 +2203,7 @@ function onStatus(s) {
   const o = d.o; D.o.sp = [o.sp, o.sp]; D.o.raw = [o.raw, o.raw]; D.o.flip = [o.flip, o.flip]; D.o.mul = [o.mul, o.mul]; D.o.lock = o.lock; D.o.slew = o.slew;
   D.o.notes = o.notes; D.o.learn = o.learn ? 0 : -1; D.o.map = o.map >= 0 ? [{ cc: o.map }] : [];
 }
-if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); laneStatus(s); });   // trigStatus: the sequencer controls (below)
+if (BE) BE.addEventListener('status', s => { onStatus(s); trigStatus(s); laneStatus(s); panStatus(s); wireLoopMove(); });   // trigStatus: the sequencer controls (below)
 
 // playground: levels and flashes come from the plugin
 drawPlayground = () => {
@@ -2402,6 +2402,53 @@ showLanes();
 function showEx() {
   document.querySelectorAll('#keys .key').forEach(k => k.classList.toggle('ex', !!((EXT[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
   document.querySelectorAll('#ckeys .key').forEach(k => k.classList.toggle('ex', !!((EXC[SEL] >> parseInt(k.id.split('-')[1], 10)) & 1)));
+}
+
+// \u2500\u2500 PAN: one fader per lane (L \u2026 C \u2026 R) in place of PAN L / PAN R; the heads keep their spread around it \u2500\u2500
+const PAN = [0, 0, 0, 0];
+const fmtPan = x => { const p = Math.round(Math.abs(x) * 100); return p === 0 ? 'C' : (x < 0 ? 'L' : 'R') + p; };
+function setupPan() {
+  V.forEach(vo => {
+    const r = document.getElementById(`s${vo.v}-panR`); if (r) r.closest('.srow').style.display = 'none';
+    const l = document.getElementById(`s${vo.v}-panL`); if (!l || l.dataset.pan) return;
+    l.dataset.pan = '1'; l.title = 'Pan: L \u2026 C \u2026 R (both heads move together, keeping their spread)';
+    const lab = l.closest('.srow').querySelector('label'); if (lab) lab.textContent = 'PAN';
+    l.value = PAN[vo.v]; const o = document.getElementById(`o${vo.v}-panL`); if (o) o.textContent = fmtPan(PAN[vo.v]);
+  });
+}
+{ const plainSetParam = setParam;
+  setParam = (vo, id, val) => {
+    if (id === 'panL') { PAN[vo.v] = val; const o = document.getElementById(`o${vo.v}-panL`); if (o) o.textContent = fmtPan(val); tx('C_PAN', vo.v, val); return; }
+    plainSetParam(vo, id, val);
+  }; }
+function panStatus(s) {
+  setupPan();
+  if (s.voices) s.voices.forEach((x, v) => {
+    if (x.pan === undefined) return; PAN[v] = x.pan;
+    const l = document.getElementById(`s${v}-panL`); if (l && document.activeElement !== l) { l.value = x.pan; }
+    const o = document.getElementById(`o${v}-panL`); if (o && document.activeElement !== l) o.textContent = fmtPan(x.pan);
+  });
+}
+
+// \u2500\u2500 TAPE: Shift+drag between the brackets moves the whole loop (same length); G\u00b7REC records it like a bracket drag \u2500\u2500
+function wireLoopMove() {
+  V.forEach(vo => {
+    const cv = document.getElementById('w' + vo.v); if (!cv || cv.dataset.move) return; cv.dataset.move = '1';
+    let mv = null;
+    const sec = e => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vo.view; };
+    const pxOf = (e, t) => { const r = cv.getBoundingClientRect(); return t / vo.view * r.width - (e.clientX - r.left); };
+    cv.addEventListener('pointerdown', e => {
+      if (!e.shiftKey || S.mode !== 'tape') return;
+      const t = sec(e), s = vo.params.loopS, en = vo.params.loopE;
+      if (t <= s || t >= en || Math.abs(pxOf(e, s)) < 8 || Math.abs(pxOf(e, en)) < 8) return;   // on a bracket: the bracket drag
+      mv = { off: t - s, len: en - s }; vo.dragging = true; cv.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
+    }, true);
+    cv.addEventListener('pointermove', e => {
+      if (!mv) return; e.stopImmediatePropagation();
+      const s = Math.max(0, Math.min(MAX_LOOP - mv.len, sec(e) - mv.off)); setLoop(vo, s, s + mv.len);
+    }, true);
+    cv.addEventListener('pointerup', e => { if (mv) { mv = null; vo.dragging = false; e.stopImmediatePropagation(); } }, true);
+  });
 }
 
 </script>

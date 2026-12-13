@@ -385,6 +385,40 @@ int main() {
       const double rr = t.status.rate[0]; std::printf("      slew 0.1 s: speed 1 → 2, after 0.1 s %.4f\n", rr);
       check(std::fabs(2 - rr) < 0.002 && std::fabs(2 - rr) > 0.0002, "rate slew as softcut: within -60 dB after the slew time"); }
   }
+  // ── PAN fader, host parameters (automation), G·REC bracket moves + overdub ──
+  { BarometerProcessor x; FakeHead hx; x.setPlayHead(&hx); x.setPlayConfigDetails(2, 2, sr, B); x.prepareToPlay(sr, B);
+    juce::AudioBuffer<float> xb(2, B); juce::MidiBuffer xm;
+    auto xr = [&](double secs) { for (int b = 0; b < (int)std::lround(secs * sr / B); b++) { for (int i = 0; i < B; i++) { const float v = 0.3f * (float)std::sin(i * 0.05); xb.setSample(0, i, v); xb.setSample(1, i, v); } x.processBlock(xb, xm); } };
+    auto xc = [&](int v, int type, double a = 0, double b = 0) { x.push({ v, type, a, b }); };
+    auto hp = [&](const juce::String& id) -> juce::AudioParameterFloat* { for (auto* q : x.getParameters()) if (auto* f = dynamic_cast<juce::AudioParameterFloat*>(q)) if (f->paramID == id) return f; return nullptr; };
+    xc(0, C_MON, 0); xr(0.05);
+    check(x.getParameters().size() == 44 && hp("l1_filter") && hp("l4_envrel"), "44 host parameters (11 per lane)");
+    auto u = x.readUi(); check(std::abs(u.v[0].params[bxl::PR_PANL] + 0.5) < 1e-9 && std::abs(u.v[0].params[bxl::PR_PANR] - 0.5) < 1e-9 && u.v[0].panPos == 0, "PAN at C = the old default spread");
+    xc(0, C_PAN, 0.3); xr(0.05); u = x.readUi();
+    check(std::abs(u.v[0].params[bxl::PR_PANL] + 0.2) < 1e-9 && std::abs(u.v[0].params[bxl::PR_PANR] - 0.8) < 1e-9, "PAN moves both heads, spread kept");
+    xc(0, C_PAN, 1); xr(0.02); xc(0, C_PAN, 0); xr(0.02); u = x.readUi();
+    check(std::abs(u.v[0].params[bxl::PR_PANL] + 0.5) < 1e-9 && std::abs(u.v[0].params[bxl::PR_PANR] - 0.5) < 1e-9, "PAN to the edge and back: spread not lost");
+    auto* hf = hp("l2_filter"); hf->setValueNotifyingHost(hf->convertTo0to1(0.4f)); xr(0.02);
+    check(std::abs(x.readUi().v[1].params[bxl::PR_FILTER] - 0.4) < 1e-6, "automation moves the lane's filter");
+    x.setFromUi(0, 6, 0.7); xr(0.02); x.endUiGestures();
+    check(std::abs(hp("l1_rateslew")->get() - 0.7f) < 1e-6 && std::abs(x.readUi().v[0].params[bxl::PR_RATESLEW] - 0.7) < 1e-6, "UI slider → host parameter → lane");
+    { juce::MemoryBlock m7; x.getStateInformation(m7); BarometerProcessor y; y.setPlayConfigDetails(2, 2, sr, B); y.setStateInformation(m7.getData(), (int)m7.getSize());
+      auto hy = [&](const juce::String& id) -> float { for (auto* q : y.getParameters()) if (auto* f = dynamic_cast<juce::AudioParameterFloat*>(q)) if (f->paramID == id) return f->get(); return -99; };
+      y.prepareToPlay(sr, B); xb.clear(); y.processBlock(xb, xm); const auto uy = y.readUi();
+      check(std::abs(hy("l2_filter") - 0.4f) < 1e-4 && std::abs(hy("l1_rateslew") - 0.7f) < 1e-4 && std::abs(uy.v[1].params[bxl::PR_FILTER] - 0.4) < 1e-4, "loaded set: host parameters show its sliders"); }
+    // G·REC records bracket drags (TAPE), plays them back
+    xc(0, C_REC_DOWN); xc(0, C_REC_UP); xr(4.0); xc(0, C_REC_DOWN); xc(0, C_REC_UP); xr(0.1);
+    xc(0, C_GREC); xr(0.1); xc(0, C_SETLOOP, 1.0, 2.0); xr(0.4); xc(0, C_SETLOOP, 2.0, 3.0); xr(0.5); xc(0, C_GREC); xr(0.02);   // a 1 s gesture loop
+    xc(0, C_SETLOOP, 0.0, 4.0); xr(0.02);                           // not recorded (G·REC off)
+    bool saw12 = false, saw23 = false; for (int i = 0; i < 60; i++) { xr(0.04); const auto ug = x.readUi(); saw12 |= ug.v[0].loopS == 1.0 && ug.v[0].loopE == 2.0; saw23 |= ug.v[0].loopS == 2.0 && ug.v[0].loopE == 3.0; }
+    check(x.readUi().v[0].gPlay && saw12 && saw23, "G·REC plays back the recorded bracket moves");
+    // overdub: G·REC while playing adds to the loop
+    const auto fR = x.readUi().v[0].flash[1]; xc(0, C_GREC); xr(0.05); const bool dub = x.readUi().v[0].gDub && x.readUi().v[0].gPlay;
+    xc(0, C_ACTION, 'R'); xr(0.1); xc(0, C_GREC); xr(0.02); const auto f1 = x.readUi().v[0].flash[1];
+    xr(1.1); const auto f2 = x.readUi().v[0].flash[1];
+    std::printf("      overdub: R flashes %u → %u (live) → %u (one loop later)\n", (unsigned)fR, (unsigned)f1, (unsigned)f2);
+    check(dub && f1 == fR + 1 && f2 == f1 + 1 && !x.readUi().v[0].gDub && x.readUi().v[0].gPlay, "G·REC overdub: added once live, then plays every loop");
+  }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };
