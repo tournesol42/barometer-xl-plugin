@@ -392,7 +392,7 @@ int main() {
     auto xc = [&](int v, int type, double a = 0, double b = 0) { x.push({ v, type, a, b }); };
     auto hp = [&](const juce::String& id) -> juce::AudioParameterFloat* { for (auto* q : x.getParameters()) if (auto* f = dynamic_cast<juce::AudioParameterFloat*>(q)) if (f->paramID == id) return f; return nullptr; };
     xc(0, C_MON, 0); xr(0.05);
-    check(x.getParameters().size() == 44 && hp("l1_filter") && hp("l4_envrel"), "44 host parameters (11 per lane)");
+    check(x.getParameters().size() == 65 && hp("l1_filter") && hp("l4_envrel") && hp("l4_loopmove") && hp("delay_feedback"), "65 host parameters (> 64: Ableton opens an empty panel)");
     auto u = x.readUi(); check(std::abs(u.v[0].params[bxl::PR_PANL] + 0.5) < 1e-9 && std::abs(u.v[0].params[bxl::PR_PANR] - 0.5) < 1e-9 && u.v[0].panPos == 0, "PAN at C = the old default spread");
     xc(0, C_PAN, 0.3); xr(0.05); u = x.readUi();
     check(std::abs(u.v[0].params[bxl::PR_PANL] + 0.2) < 1e-9 && std::abs(u.v[0].params[bxl::PR_PANR] - 0.8) < 1e-9, "PAN moves both heads, spread kept");
@@ -418,6 +418,19 @@ int main() {
     xr(1.1); const auto f2 = x.readUi().v[0].flash[1];
     std::printf("      overdub: R flashes %u → %u (live) → %u (one loop later)\n", (unsigned)fR, (unsigned)f1, (unsigned)f2);
     check(dub && f1 == fR + 1 && f2 == f1 + 1 && !x.readUi().v[0].gDub && x.readUi().v[0].gPlay, "G·REC overdub: added once live, then plays every loop");
+    // extras: loop start / end / move as % of the recorded tape, OCT, delay send, delay feedback
+    { auto setH = [&](const juce::String& id, float val) { for (auto* q : x.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(q)) if (r->paramID == id) r->setValueNotifyingHost(r->convertTo0to1(val)); };
+      if (x.readUi().v[0].gPlay) xc(0, C_GPLAY); xr(0.02);   // gestures off while testing
+      const double L = x.readUi().v[0].tapeLen;
+      setH("l1_loopstart", 0.25f); setH("l1_loopend", 0.75f); xr(0.05); auto ul = x.readUi();
+      std::printf("      tape %.3f s: loop start/end 25 %%/75 %% → %.3f-%.3f s\n", L, ul.v[0].loopS, ul.v[0].loopE);
+      check(L > 3 && std::abs(ul.v[0].loopS - 0.25 * L) < 1e-3 && std::abs(ul.v[0].loopE - 0.75 * L) < 1e-3, "automation: loop start / end (% of the tape)");
+      setH("l1_loopmove", 1.0f); xr(0.05); ul = x.readUi();
+      check(std::abs(ul.v[0].loopE - L) < 1e-3 && std::abs((ul.v[0].loopE - ul.v[0].loopS) - 0.5 * L) < 1e-3, "automation: loop move keeps the length");
+      x.setExtraFromUi(0, BarometerProcessor::X_LS, 0.1, true); x.push({ 0, C_SETLOOP, 0.1 * L, 0.6 * L }); xr(0.05); ul = x.readUi();
+      check(std::abs(ul.v[0].loopS - 0.1 * L) < 1e-9 && std::abs(ul.v[0].loopE - 0.6 * L) < 1e-9, "bracket drag in the plugin: exact, the host parameter only follows");
+      setH("l2_oct", 1); setH("l3_send", 0.6f); setH("delay_feedback", 0.3f); xr(0.05); ul = x.readUi();
+      check(ul.v[1].oct == 1 && std::abs(ul.dly.sends[2] - 0.6) < 1e-6 && std::abs(ul.dly.fb[0] - 0.3) < 1e-6, "automation: OCT, delay send, delay feedback"); }
   }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);

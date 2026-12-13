@@ -36,7 +36,45 @@ BarometerProcessor::BarometerProcessor()
                                                 juce::NormalisableRange<float>(d.lo, d.hi, 0.0f), d.def, juce::AudioParameterFloatAttributes().withStringFromValueFunction(txt));
         addParameter(p); hostP[(size_t)v][(size_t)i] = p; lastHost[(size_t)v][(size_t)i] = std::numeric_limits<float>::quiet_NaN();
     }
+    // extras (appended: the ids above stay as they are in sets already saved)
+    for (int v = 0; v < bxl::NV; v++) {
+        const juce::String L = "L" + juce::String(v + 1) + " ", id = "l" + juce::String(v + 1) + "_";
+        auto loopTxt = [this, v](bool move) { return [this, v, move](float x, int) {
+            const auto u = peekUi(); const double len = u.v[v].tapeLen;
+            if (len <= 0.05) return juce::String(x * 100, 0) + " %";
+            const double secs = move ? x * std::max(0.0, len - (u.v[v].loopE - u.v[v].loopS)) : x * len;
+            return juce::String(secs, 2) + " s"; }; };
+        auto* po = new juce::AudioParameterInt(juce::ParameterID{ id + "oct", 1 }, L + "Oct", -2, 2, 0,
+                        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int x, int) { return x > 0 ? "+" + juce::String(x) : juce::String(x); }));
+        auto* ps = new juce::AudioParameterFloat(juce::ParameterID{ id + "send", 1 }, L + "Delay Send", juce::NormalisableRange<float>(0, 1), 0,
+                        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float x, int) { return juce::String(x, 2); }));
+        auto* pls = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopstart", 1 }, L + "Loop Start", juce::NormalisableRange<float>(0, 1), 0,
+                        juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(false)));
+        auto* ple = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopend", 1 }, L + "Loop End", juce::NormalisableRange<float>(0, 1), 1,
+                        juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(false)));
+        auto* pmv = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopmove", 1 }, L + "Loop Move", juce::NormalisableRange<float>(0, 1), 0,
+                        juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(true)));
+        juce::RangedAudioParameter* ps5[NX] = { po, ps, pls, ple, pmv };
+        for (int x = 0; x < NX; x++) { addParameter(ps5[x]); hostX[(size_t)v][(size_t)x] = ps5[x]; lastX[(size_t)v][(size_t)x] = std::numeric_limits<float>::quiet_NaN(); echoX[(size_t)v][(size_t)x] = std::numeric_limits<float>::quiet_NaN(); }
+    }
+    hostFb = new juce::AudioParameterFloat(juce::ParameterID{ "delay_feedback", 1 }, "Delay Feedback", juce::NormalisableRange<float>(0, 1), 0.5f,
+                        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float x, int) { return juce::String(x, 2); }));
+    addParameter(hostFb); lastFb = std::numeric_limits<float>::quiet_NaN();
 }
+void BarometerProcessor::touch(juce::RangedAudioParameter* p, double& gestEnd, float norm) {
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (gestEnd <= 0) p->beginChangeGesture();
+    gestEnd = now + 300;
+    p->setValueNotifyingHost(norm);
+}
+void BarometerProcessor::setExtraFromUi(int v, int x, double value, bool echo) {
+    if (v < 0 || v >= bxl::NV || x < 0 || x >= NX) return;
+    auto* p = hostX[(size_t)v][(size_t)x];
+    const float real = p->convertFrom0to1(p->convertTo0to1((float)value));
+    if (echo) echoX[(size_t)v][(size_t)x] = real;
+    touch(p, gestEndX[(size_t)v][(size_t)x], p->convertTo0to1((float)value));
+}
+void BarometerProcessor::setFbFromUi(double value) { echoFb = (float)value; touch(hostFb, gestEndFb, hostFb->convertTo0to1((float)value)); }
 int BarometerProcessor::hostIndexOfParam(int pid) {
     static const int map[bxl::NUM_PARAMS] = { 0, 1, 2, 3, -1, -1, 5, 6, 7, 8, 9, 10 };   // panL / panR → the PAN fader (slot 4)
     return pid >= 0 && pid < bxl::NUM_PARAMS ? map[pid] : -1;
@@ -52,6 +90,8 @@ void BarometerProcessor::setFromUi(int v, int i, double value) {
 void BarometerProcessor::endUiGestures() {
     const double now = juce::Time::getMillisecondCounterHiRes();
     for (int v = 0; v < bxl::NV; v++) for (int i = 0; i < NHP; i++) { auto& g = gestEnd[(size_t)v][(size_t)i]; if (g > 0 && now >= g) { g = 0; hostP[(size_t)v][(size_t)i]->endChangeGesture(); } }
+    for (int v = 0; v < bxl::NV; v++) for (int x = 0; x < NX; x++) { auto& g = gestEndX[(size_t)v][(size_t)x]; if (g > 0 && now >= g) { g = 0; hostX[(size_t)v][(size_t)x]->endChangeGesture(); } }
+    if (gestEndFb > 0 && now >= gestEndFb) { gestEndFb = 0; hostFb->endChangeGesture(); }
 }
 BarometerProcessor::~BarometerProcessor() { stopTimer(); grid.reset(); for (auto& m : midiIns) m->stop(); }
 void BarometerProcessor::timerCallback() {
@@ -191,7 +231,9 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     if (hasPendingLoad) {                                        // restore a saved state (from the set)
         const juce::SpinLock::ScopedTryLockType lk(loadLock);
         if (lk.isLocked()) { hasPendingLoad = false; bxlstate::apply(C, pendingLoad, monOn, monLvl); monG = monOn ? (float)monLvl : 0.f;
-            for (int v = 0; v < NVX; v++) for (int i = 0; i < NHP; i++) lastHost[(size_t)v][(size_t)i] = hostP[(size_t)v][(size_t)i]->get(); }   // the set's exact values win; the host parameters only show them
+            for (int v = 0; v < NVX; v++) for (int i = 0; i < NHP; i++) lastHost[(size_t)v][(size_t)i] = hostP[(size_t)v][(size_t)i]->get();
+            for (int v = 0; v < NVX; v++) for (int x = 0; x < NX; x++) { auto* p = hostX[(size_t)v][(size_t)x]; lastX[(size_t)v][(size_t)x] = p->convertFrom0to1(p->getValue()); }
+            lastFb = hostFb->get(); }   // the set's exact values win; the host parameters only show them
     }
     { int s1, n1, s2, n2; fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
       for (int i = 0; i < n1; i++) apply(cmds[(size_t)(s1 + i)]);
@@ -206,6 +248,25 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         else { static const int pid[NHP] = { bxl::PR_VOLUME, bxl::PR_RECLEVEL, bxl::PR_PRE, bxl::PR_FILTER, -1, bxl::PR_QUALITY, bxl::PR_RATESLEW, bxl::PR_FADE, bxl::PR_ENVTHR, bxl::PR_ENVATK, bxl::PR_ENVREL };
                C.setParam(v, pid[i], x); }
     }
+    for (int v = 0; v < NVX; v++) for (int x = 0; x < NX; x++) {
+        auto* p = hostX[(size_t)v][(size_t)x];
+        const float val = p->convertFrom0to1(p->getValue()); float& last = lastX[(size_t)v][(size_t)x];
+        if (val == last) continue;
+        last = val;
+        auto& ech = echoX[(size_t)v][(size_t)x]; const float e = ech.load();
+        if (std::abs(val - e) < 1e-6f) { ech = std::numeric_limits<float>::quiet_NaN(); continue; }   // the UI's own move, already applied
+        auto& vo = C.vc[v];
+        const double L = C.tapeLenSec(v), len = vo.loopE - vo.loopS;
+        switch (x) {
+            case X_OCT: C.setOct(v, juce::roundToInt(val)); break;
+            case X_SEND: C.dlySetSend(v, val); break;
+            case X_LS: if (L > 0.05) C.setLoop(v, std::min(val * L, vo.loopE - 0.05), vo.loopE); break;
+            case X_LE: if (L > 0.05) C.setLoop(v, vo.loopS, std::max(val * L, vo.loopS + 0.05)); break;
+            case X_MOVE: if (L > 0.05) { const double s0 = val * std::max(0.0, L - len); C.setLoop(v, s0, s0 + len); } break;
+        }
+    }
+    { const float fb = hostFb->get();
+      if (fb != lastFb) { lastFb = fb; const float e = echoFb.load(); if (std::abs(fb - e) < 1e-6f) echoFb = -1; else { C.dlySetFb(0, fb); if (!C.dly.link) C.dlySetFb(1, fb); } } }
     // MIDI CC: from the host (MIDI routed to the plugin) and from any MIDI input on the computer
     for (const auto m : midi) { const auto mm = m.getMessage(); if (mm.isController()) C.midiCC(0xB0 | (mm.getChannel() - 1), mm.getControllerNumber(), mm.getControllerValue()); }
     { int s1, n1, s2, n2; ccFifo.prepareToRead(ccFifo.getNumReady(), s1, n1, s2, n2);
@@ -296,7 +357,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
-        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub;
+        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub; u.tapeLen = C.tapeLenSec(v);
     }
     ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;
@@ -377,7 +438,18 @@ void BarometerProcessor::setStateInformation(const void* data, int size) {
                 double pan = 0.5 * ((double)(*ps)[bxl::PR_PANL] + (double)(*ps)[bxl::PR_PANR]);
                 if (auto* pa = x["pan"].getArray(); pa && pa->size() == 2) pan = (*pa)[0];
                 hostP[(size_t)v][4]->setValueNotifyingHost(hostP[(size_t)v][4]->convertTo0to1((float)pan));
+                auto setX = [&](int k, double val) { auto* p = hostX[(size_t)v][(size_t)k]; p->setValueNotifyingHost(p->convertTo0to1((float)val)); };
+                setX(X_OCT, (int)x.getProperty("oct", 0));
+                if (auto* sends = st["delay"]["sends"].getArray(); sends && v < sends->size()) setX(X_SEND, (double)(*sends)[v]);
+                double L = 0;                                       // the lane's recorded tape (from its saved FLAC)
+                for (int ci = 0; ci < t.getNumChildren(); ci++) { const auto tp = t.getChild(ci); if (tp.hasType("tape") && (int)tp["lane"] == v && (double)tp["sr"] > 0) L = (double)tp["len"] / (double)tp["sr"]; }
+                if (auto* lp = x["loop"].getArray(); lp && lp->size() == 2 && L > 0.05) {
+                    const double ls = (*lp)[0], le = (*lp)[1];
+                    setX(X_LS, juce::jlimit(0.0, 1.0, ls / L)); setX(X_LE, juce::jlimit(0.0, 1.0, le / L));
+                    if (L - (le - ls) > 1e-6) setX(X_MOVE, juce::jlimit(0.0, 1.0, ls / (L - (le - ls))));
+                }
             }
+        if (auto* fb = st["delay"]["fb"].getArray(); fb && fb->size() == 2) hostFb->setValueNotifyingHost(hostFb->convertTo0to1((float)(double)(*fb)[0]));
         { const juce::SpinLock::ScopedLockType lk(loadLock); pendingLoad = st; }
         hasPendingLoad = true;                                   // control state: applied at the start of the next audio block
     }

@@ -50,7 +50,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock; double panPos; bool gDub;
+    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock; double panPos; bool gDub; double tapeLen;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
@@ -130,6 +130,16 @@ public:
     std::array<std::array<float, NHP>, bxl::NV> lastHost{};      // audio thread: last value applied from the host
     std::array<std::array<double, NHP>, bxl::NV> gestEnd{};      // message thread: when a slider gesture from the UI ends (ms)
     void setFromUi(int v, int hp, double value);         // a slider moved in the plugin UI → the host parameter (with a touch gesture)
+    // 5 more per lane + 1 global, so the total passes 64 and Ableton opens an empty panel (Configure picks what you touch)
+    enum { X_OCT, X_SEND, X_LS, X_LE, X_MOVE, NX };
+    std::array<std::array<juce::RangedAudioParameter*, NX>, bxl::NV> hostX{};
+    std::array<std::array<float, NX>, bxl::NV> lastX{};
+    std::array<std::array<std::atomic<float>, NX>, bxl::NV> echoX;   // value the UI just set (already applied by its own command): skip it once
+    std::array<std::array<double, NX>, bxl::NV> gestEndX{};
+    juce::AudioParameterFloat* hostFb = nullptr; float lastFb = 0; std::atomic<float> echoFb{ -1 }; double gestEndFb = 0;
+    void setExtraFromUi(int v, int x, double value, bool echo);   // OCT / send: the host drives; loop: the command drives, the host follows
+    void setFbFromUi(double value);
+    void touch(juce::RangedAudioParameter* p, double& gestEnd, float norm);
     void endUiGestures();                                // called by the editor timer
     static int hostIndexOfParam(int pid);                // PARAMS index → host slot (-1: not a host parameter)
     int editorH = 0;                                     // last height the UI asked for (not saved)

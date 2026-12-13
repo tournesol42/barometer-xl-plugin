@@ -132,7 +132,8 @@ public:
     void laneOn(int v, bool on);
     void setOct(int v, int oct);
     void toggleEx(int v, bool clock, int idx);
-    void setPan(int v, double pos);                 // PAN fader −1 (L) … 0 (C) … +1 (R)
+    void setPan(int v, double pos);
+    double tapeLenSec(int v) const { return voices[v] ? voices[v]->written() / sr : 0; }   // recorded part of the tape (host loop parameters are % of it)                 // PAN fader −1 (L) … 0 (C) … +1 (R)
     void userSetLoop(int v, double s, double e);    // brackets dragged by hand: G·REC records it (TAPE)
     void homeLoop(VoiceCtl& vo);                     // back to the original loop (recorded / last dragged)
     void laneTimers();

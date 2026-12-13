@@ -185,6 +185,12 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - G·REC overdub: pressed while the gesture loop plays → adds into it (same length; an added event skips its next pass
   once, it was played live). Pressed again → ends the overdub. Stopped → new recording as before.
 - State v7. Smoke: 120 checks. UI mock + real window (PAN fader, panel) checked.
+- Ableton shows every parameter of a plugin with ≤ 64 (manual: "Plug-Ins in the Device View"); with more, the panel
+  starts empty and Configure adds what you touch. Added 21 (total 65): per lane Oct (int −2…+2), Delay Send, Loop Start,
+  Loop End, Loop Move (0–1 = % of the recorded tape; shown in seconds; Move keeps the length) + global Delay Feedback.
+  OCT / send: the host drives (UI → host only). Brackets / feedback: the UI command sets it exactly and the host
+  parameter follows (echo value skipped once on the audio thread). Load: set from the saved set (loop % from the saved
+  tape length). Engine-side loop changes (L, 1, G·REC playback) do not move the host parameters. Smoke: 124 checks.
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
