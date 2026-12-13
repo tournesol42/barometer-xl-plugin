@@ -745,7 +745,7 @@ void Controller::clockRun(VoiceCtl& vo, char k, bool down) {
                 e.grain(g); ckAfter(vo, nvTicks(vo), CK_Z_SCAN);
             } else { c.freezeOn = false; GrainCmd g; g.on = false; e.grain(g); }
             break;
-        case 'G': c.glide = (c.glide + 1) % 3; e.param(TapeVoice::P::rateSlew, ckGlideSec(vo)); break;
+        case 'G': c.glide = (c.glide + 1) % 3; e.param(TapeVoice::P::rateSlew, ckGlideSec(vo) * 1.725); break;
         default: break;
     }
 }
@@ -804,7 +804,7 @@ void Controller::enterClock() {
     for (auto& vo : vc) {
         auto& c = vo.ck; c.r0 = vo.hr[0] != 0 ? vo.hr[0] : 1; c.half = 0; c.rotT = 0; std::fill(std::begin(c.held), std::end(c.held), false); c.nq = 0; c.nt = 0;
         eng(vo).param(TapeVoice::P::fade, 0.006);      // short jumps for slicing
-        eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo));
+        eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo) * 1.725);
     }
 }
 void Controller::leaveClock() {
@@ -963,7 +963,7 @@ void Controller::pushAll() {
         for (int p = 0; p < NUM_PARAMS; p++) sendParam(vo, p);
         sendLoop(vo); setRates(vo, vo.hr[0], vo.hr[1]);
         eng(vo).param(TapeVoice::P::envOn, vo.envOn);
-        if (mode == MODE_CLOCK) { eng(vo).param(TapeVoice::P::fade, 0.006); eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo)); }
+        if (mode == MODE_CLOCK) { eng(vo).param(TapeVoice::P::fade, 0.006); eng(vo).param(TapeVoice::P::rateSlew, ckGlideSec(vo) * 1.725); }
         eng(vo).param(TapeVoice::P::sharp, mode == MODE_CLOCK ? 1 : 0);
     }
     dlySendAll();

@@ -132,8 +132,7 @@ void TapeVoice::reset(double p0, double p1, bool hard) {
     for (int hi = 0; hi < 2; hi++) {
         Head& hd = heads[hi]; const double pos = (hi == 0 ? p0 : p1) * sr;
         if (outLvl > 1e-3 && !hard) { hd.jump(pos, sharp); continue; }
-        hd.subs[0].phase = pos; hd.subs[0].fade = 1; hd.subs[0].state = 2; hd.subs[0].wPrev = pos + hd.wOffset();
-        hd.subs[1].state = 0; hd.subs[1].fade = 0; hd.act = 0;
+        hd.hardReset(pos);
     }
 }
 void TapeVoice::clear() {
@@ -395,8 +394,7 @@ void TapeVoice::thrStart(bool hasPos, double pos) {
         }
         const int nb = (m + 1) >> 8;
         for (long long blk = ((long long)std::min(P0, now) >> 8) - 1; blk <= ((long long)std::max(P0, now) >> 8) + 1; blk++) computeFeat(hd, (int)(blk & (nb - 1)));
-        Sub& s0 = hd.subs[0]; s0.phase = now; s0.fade = 1; s0.state = 2; s0.wPrev = now + hd.wOffset();
-        hd.subs[1].state = 0; hd.subs[1].fade = 0; hd.act = 0;
+        hd.hardReset(now);
     }
     ovDirty = true;
     playing = true; rec = true; recRamp = 1;
@@ -445,7 +443,7 @@ void TapeVoice::process(const float* iL, const float* iR, float* oL, float* oR, 
         if (hMixT == 0 && hMix < 0.003) { hOn = false; hMix = 0; std::fill(hOut[0].begin(), hOut[0].end(), 0.f); std::fill(hOut[1].begin(), hOut[1].end(), 0.f); }
     }
     if (microOn) { microCount += n; if (microCount >= 0.04 * sr) { microCount = 0; for (auto& hd : heads) pickMicro(hd); } }
-    const double rateCoef = rateSlew <= 0 ? 1 : 1 - std::exp(-1 / (rateSlew * sr * 0.25));
+    const double rateCoef = rateSlew <= 0 ? 1 : 1 - std::exp(-6.9 / (rateSlew * sr));   // as softcut rate_slew_time: within −60 dB of the new speed after rateSlew s
     const double panCoef = 1 - std::exp(-1 / (0.25 * sr * 0.25));
     const double lvlCoef = 1 - std::exp(-1 / (0.01 * sr));
     const double gCoef = 1 - std::exp(-1 / (0.25 * sr));
@@ -453,8 +451,12 @@ void TapeVoice::process(const float* iL, const float* iR, float* oL, float* oR, 
     const double hCoef = 1 - std::exp(-1 / (0.3 * sr));
     const double gNorm = gShards ? 0.75 : 1 / std::sqrt(std::max(1.0, gDensity * gSize));
     const std::vector<float>& bL = heads[0].buf; const std::vector<float>& bR = heads[1].buf;
-    const double fadeInc = fadeTime <= 0 ? 1 : 1 / (fadeTime * sr);
-    const double fastInc = std::max(fadeInc, 1 / (0.003 * sr));      // 3 ms fade-in (loop wraps; every jump in CLOCK)
+    double loopLenS = (loopEnd - loopStart) / sr;                      // a crossfade never longer than half the loop: fades longer than a short
+    if (microOn) for (const auto& hd : heads) loopLenS = std::min(loopLenS, (hd.mE - hd.mS) / sr);   // loop would pile up at every wrap (+4 dB, peaks ×3)
+    const double fadeT = std::min(fadeTime, 0.5 * loopLenS);
+    const double fadeInc = fadeT <= 0 ? 1 : 1 / (fadeT * sr);
+    const double fastInc = std::max(fadeInc, 1 / (0.003 * sr));
+    const double dcDecay = std::exp(-1 / (0.002 * sr / 4.6));        // declick: gone (−40 dB) in 2 ms      // 3 ms fade-in (loop wraps; every jump in CLOCK)
     const double recCoef = 1 - std::exp(-1 / (0.0015 * sr));          // punch in/out over ≈1.5 ms (was the 10 ms level smoothing)
     const double psGC = psGlide <= 0 ? 1 : 1 - std::exp(-1 / (psGlide * sr * 0.25));
     const double detRel = std::exp(-1 / (0.05 * sr));
@@ -504,24 +506,30 @@ void TapeVoice::process(const float* iL, const float* iR, float* oL, float* oR, 
             hd.rate += (hd.target - hd.rate) * rateCoef;
             hd.pan += (hd.panT - hd.pan) * panCoef;
 
-            double y = 0;
-            for (int si = 0; si < 2; si++) {
+            double y = hd.dc; hd.dc *= dcDecay;                    // declick tail of a reused slot
+            for (int si = 0; si < NSUB; si++) {
                 Sub& s = hd.subs[si];
                 if (s.state == 0) continue;
                 const double g = std::sin(s.fade * PI * 0.5);
-                y += g * (hd.psMix > 0 ? (hd.psMix < 1 ? readSample(hd, s.phase) * (1 - hd.psMix) : 0) + readPS(hd, s.phase) * hd.psMix : readSample(hd, s.phase));
+                s.last = g * (hd.psMix > 0 ? (hd.psMix < 1 ? readSample(hd, s.phase) * (1 - hd.psMix) : 0) + readPS(hd, s.phase) * hd.psMix : readSample(hd, s.phase));
+                y += s.last;
                 if (recOn) writeSpan(hd, s, preEff + (1 - preEff) * (1 - s.fade), recEff * s.fade);
                 else s.wPrev = s.phase + hd.rate + hd.wOffset();
                 s.phase += hd.rate;
-                if (s.state == 1) { s.fade += s.fast ? fastInc : fadeInc; if (s.fade >= 1) { s.fade = 1; s.state = 2; } }
+                if (s.state == 1) { s.fade += s.fast ? fastInc : fadeInc; if (s.fade >= 1) { s.fade = 1; s.state = 2; s.wrapF = false; } }
                 else if (s.state == 3) { s.fade -= fadeInc; if (s.fade <= 0) { s.fade = 0; s.state = 0; } }
             }
             if (hd.psT != 1 || hd.psMix > 0) psStep(hd, psGC);
             Sub& a = hd.subs[hd.act];
             if (a.state != 0 && a.state != 3) {
+                // Loop wrap, crossfaded BEFORE the seam (symmetric equal-power, as softcut): the old pass fades out over the last
+                // F of the loop while the new pass starts F before the loop start, so it is at full level exactly at the loop start
+                // (the first transient intact) and nothing doubles up after the seam.
                 const double lS = microOn ? hd.mS : loopStart, lE = microOn ? hd.mE : loopEnd;
-                if ((hd.rate >= 0 && a.phase >= lE) || (hd.rate < 0 && a.phase < lS) || a.phase < lS - sr || a.phase > lE + sr)
-                    hd.jump(wrapIntoLoop(a.phase, lS, lE), true);   // loop wrap: the loop start comes in at once
+                const double F = std::min(fadeT * sr * std::fabs(hd.rate), 0.5 * (lE - lS));
+                if (a.phase < lS - sr || a.phase > lE + sr) hd.jump(wrapIntoLoop(a.phase, lS, lE));            // far outside (loop moved)
+                else if (hd.rate >= 0 && a.phase >= lE - F) { hd.jump(lS - (lE - a.phase)); hd.subs[hd.act].wrapF = true; }
+                else if (hd.rate < 0 && a.phase < lS + F) { hd.jump(lE + (a.phase - lS)); hd.subs[hd.act].wrapF = true; }
             }
             y = svfLP(hd.post, y, postG, 1.414);
             const double ang = (hd.pan + 1) * PI * 0.25;

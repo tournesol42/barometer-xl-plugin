@@ -16,11 +16,13 @@ constexpr double THR_PRE = 0.02;  // threshold recording pre-roll, seconds
 constexpr int SN = 4096, SH = 1024, SNH = SN / 2;
 constexpr int GN = 2048, GH = 512, GNH = GN / 2;
 
-struct Sub { double phase = 0, fade = 0, wPrev = 0; int state = 0; bool fast = false; };   // state 0 off, 1 in, 2 on, 3 out; fast: 3 ms fade-in
+struct Sub { double phase = 0, fade = 0, wPrev = 0, last = 0; int state = 0; bool fast = false, wrapF = false; };   // state 0 off, 1 in, 2 on, 3 out; fast: 3 ms fade-in; last: its last output (declick)
+constexpr int NSUB = 4;   // crossfade slots per head: a jump takes a free one, so jumps closer than FADE do not cut a fading one off
 
 struct Head {
     std::vector<float> buf; int mask;
-    Sub subs[2]; int act = 0;
+    Sub subs[NSUB]; int act = 0;
+    double dc = 0;                                        // declick: what a reused (still audible) slot was playing, faded out over 2 ms
     double rate = 1, target = 1, pan = 0, panT = 0;
     double hist[4] = { 0, 0, 0, 0 };
     SvfState pre, post;
@@ -36,10 +38,20 @@ struct Head {
     }
     double wOffset() const { return -8 * std::max(-1.0, std::min(1.0, rate * 4)); }
     void jump(double pos, bool fast = false) {           // fast: the new spot comes in at once (3 ms) so its transient survives; the old one still fades out over FADE
-        Sub& a = subs[act]; Sub& b = subs[1 - act];
-        if (a.state != 0) a.state = 3;
-        b.phase = pos; b.fade = 0; b.state = 1; b.fast = fast; b.wPrev = pos + wOffset();
-        act = 1 - act;
+        Sub& a = subs[act]; if (a.state != 0) a.state = 3;
+        int b = -1;
+        for (int i = 0; i < NSUB; i++) if (i != act && subs[i].state == 0) { b = i; break; }       // a free slot
+        if (b < 0) {                                       // all busy (jumps faster than FADE/3): reuse the quietest fading one
+            double lo = 2; for (int i = 0; i < NSUB; i++) if (i != act && subs[i].fade < lo) { lo = subs[i].fade; b = i; }
+            dc += subs[b].last;                            // its sound does not vanish in one sample: it fades out over 2 ms
+        }
+        Sub& n = subs[b];
+        n.phase = pos; n.fade = 0; n.state = 1; n.fast = fast; n.wrapF = false; n.wPrev = pos + wOffset(); n.last = 0;
+        act = b;
+    }
+    void hardReset(double pos) {                         // one slot playing at pos, the rest off (no crossfade)
+        for (int i = 0; i < NSUB; i++) { subs[i].state = 0; subs[i].fade = 0; subs[i].last = 0; }
+        subs[0].phase = pos; subs[0].fade = 1; subs[0].state = 2; subs[0].wPrev = pos + wOffset(); act = 0;
     }
 };
 

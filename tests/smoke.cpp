@@ -353,6 +353,38 @@ int main() {
     xc(0, C_ACTION, 'L'); xr(5.0); const auto uh = x.readUi(); check(uh.v[0].loopS != hs || uh.v[0].loopE != he, "L by hand stays");
     xc(0, C_ACTION, '1'); xr(0.05); const auto u1 = x.readUi(); check(u1.v[0].loopS == hs && u1.v[0].loopE == he, "1: back to the original loop");
     xc(0, C_ACTION, 'M'); xr(0.05); xc(0, C_EX, 0, 9); xr(0.05); check(bxl::COMMAND_KEYS[9] == 'M' && !x.readUi().v[0].micro, "switching M off while on stops MICRO"); }
+  // ── Crossfades: no clicks from jumps faster than FADE; loop seams flat with the first transient intact; slew as softcut ──
+  { using bxl::TapeVoice; const double r = 48000; const int N = 64; const int len = (int)(8 * r);
+    auto mk = [&](TapeVoice& t, bool noise) { unsigned q = 1;
+      for (int i = 0; i < len; i++) { float v; if (noise) { q = q * 1664525u + 1013904223u; v = ((q >> 9) / 4194304.0f - 1) * 0.3f; } else v = 0.5f * (float)std::sin(2 * M_PI * 220 * i / r);
+        t.tape(0)[(size_t)i] = v; t.tape(1)[(size_t)i] = v; }
+      t.loaded(len); t.param(TapeVoice::P::panL, 0); t.param(TapeVoice::P::panR, 0); t.param(TapeVoice::P::playing, 1); };
+    std::vector<float> zi(N, 0), oL(N), oR(N);
+    { TapeVoice t(r, 7); mk(t, false); t.loop(0, 8); t.param(TapeVoice::P::fade, 0.11);
+      double prev = 0, w = 0; bool hp = false; double p = 0.37;
+      auto go = [&](double secs) { for (int b = 0; b < (int)(secs * r / N); b++) { t.process(zi.data(), zi.data(), oL.data(), oR.data(), N);
+        for (int i = 0; i < N; i++) { const double y = oL[(size_t)i]; if (hp) w = std::max(w, std::fabs(y - prev)); prev = y; hp = true; } } };
+      go(0.5); const double base = w;
+      for (double g : { 0.08, 0.04, 0.02, 0.01, 0.005 }) for (int k = 0; k < 10; k++) { p = std::fmod(p + 1.731, 7.5); t.jump(-1, p, p); go(g); }
+      go(0.3); std::printf("      jumps 5-80 ms apart, FADE 110 ms: worst step %.4f (plain play %.4f)\n", w, base);
+      check(w < 2 * base, "no clicks from jumps closer than FADE"); }
+    { auto seam = [&](bool kick, bool loopOn, double* pk) {
+        TapeVoice t(r, 7); mk(t, true);
+        if (kick) for (int i = 0; i < 240; i++) { t.tape(0)[(size_t)(96000 + i)] = 0.9f; t.tape(1)[(size_t)(96000 + i)] = 0.9f; }
+        t.loaded(len); t.loop(loopOn ? 2.0 : 0.0, loopOn ? 3.0 : 8.0); t.param(TapeVoice::P::fade, 0.11); t.jump(-1, loopOn ? 2.5 : 1.5, loopOn ? 2.5 : 1.5);
+        std::vector<float> rec; for (int b = 0; b < (int)(3.0 * r / N); b++) { t.process(zi.data(), zi.data(), oL.data(), oR.data(), N); rec.insert(rec.end(), oL.begin(), oL.end()); }
+        auto rms = [&](double a, double b) { double e = 0; int n = 0; for (int i = (int)(a * r); i < (int)(b * r); i++) { e += rec[(size_t)i] * rec[(size_t)i]; n++; } return std::sqrt(e / n); };
+        if (pk) { double m = 0; for (int i = (int)(0.5 * r); i < (int)(0.505 * r); i++) m = std::max(m, (double)std::fabs(rec[(size_t)i])); *pk = m; return 0.0; }
+        return 20 * std::log10(rms(1.5 - 0.066, 1.5 + 0.066) / rms(1.8, 1.95)); };
+      double kl = 0, ks = 0; const double db = seam(false, true, nullptr); seam(true, true, &kl); seam(true, false, &ks);
+      std::printf("      loop seam %+.2f dB, kick at the loop start %.3f (straight %.3f)\n", db, kl, ks);
+      check(std::fabs(db) < 0.5 && std::fabs(kl - ks) < 0.02, "loop seam: no level bump, first transient as played straight"); }
+    { TapeVoice t(r, 7); mk(t, false); t.loop(0, 8); t.param(TapeVoice::P::rateSlew, 0.1);
+      t.process(zi.data(), zi.data(), oL.data(), oR.data(), N); t.setRate(-1, 2, 2);
+      for (int b = 0; b < (int)(0.1 * r / N); b++) t.process(zi.data(), zi.data(), oL.data(), oR.data(), N);
+      const double rr = t.status.rate[0]; std::printf("      slew 0.1 s: speed 1 → 2, after 0.1 s %.4f\n", rr);
+      check(std::fabs(2 - rr) < 0.002 && std::fabs(2 - rr) > 0.0002, "rate slew as softcut: within -60 dB after the slew time"); }
+  }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };

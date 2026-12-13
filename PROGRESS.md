@@ -157,6 +157,20 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   active stops it (M off, S/E released, pending L back home, held CLOCK keys released). TAPE/STOCH 1 (TO START) now
   restores the original loop (home: recorded / last dragged) and jumps to its start. Smoke: 108 checks.
 
+## Session 14 — crossfades checked against softcut, rate slew as Compass (2026-12-13)
+- Compared with monome/softcut-lib and Compass (GoneCaving/compass: RATE_SLEW 0-2 s def 0.1, FADE 0-1 def 0.05).
+- Rate slew now as softcut rate_slew_time: one-pole, within −60 dB after the slew time (coef 1−e^(−6.9/(t·sr)); was
+  τ = t/4, 1.7× slower). CLOCK GLIDE keeps its old feel (its seconds ×1.725).
+- Fixed: a jump closer than FADE after the previous one reused the read slot still fading out → clicks 10-25× the
+  signal's own steps (tests/dsp_clicks.cpp). Now 4 crossfade slots per head + a 2 ms declick if all are busy → clean
+  down to 5 ms spacing. Micro loop on/off 5.6× → 1.4×.
+- Fixed: loop wraps (since 12-04 "sharp", and before) piled up: +1.3-1.4 dB at every seam, ≈+4 dB / peaks ×3 for loops
+  shorter than FADE. Now the wrap crossfade happens BEFORE the seam (old pass fades over the last F of the loop, new
+  pass starts F before the loop start → full level exactly at the loop start; F follows |rate| like softcut), and a
+  crossfade is never longer than half the loop. Seam +0.08 dB; kick at the loop start = straight playback
+  (tests/dsp_seam.cpp). CLOCK jumps keep the 3 ms fade-in.
+- Smoke: 111 checks (clicks, seam, slew added).
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.
