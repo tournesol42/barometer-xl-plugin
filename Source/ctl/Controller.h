@@ -110,6 +110,7 @@ struct VoiceCtl {
     bool trigPend = false; int trigCell = -1; double trigCellT0 = 0;   // STOCH sequencer: trigger waiting for the DIV tick; its held cell
     double panPos = 0, panSpread = 0.5;               // the PAN fader: both heads around panPos, ±panSpread (the old L/R pan, kept)
     double lastLoopLog = -1e9; bool loopPend = false; double pendLS = 0, pendLE = 0;   // G·REC bracket moves, ≤ 50 per second
+    bool ckLP = false; double ckLS = 0, ckLE = 0;     // CLOCK: a loop move waiting for the lane's Q tick
     double microOffAt = -1, loopBackAt = -1;          // sequencer-fired M / L: when they end (ms), -1 = no timer
     uint32_t exTape = 0, exClock = 0;                 // Shift+click: command keys switched off on this lane (bit = index in COMMAND_KEYS / CLOCK_KEYS)
     int oct = 0;                                      // OCT −2…+2: every speed on the lane ×2^oct (all modes)
@@ -135,7 +136,11 @@ public:
     void setPan(int v, double pos);
     double tapeLenSec(int v) const { return voices[v] ? voices[v]->written() / sr : 0; }   // recorded part of the tape
     double loopArea(int v) const { const auto& vo = vc[v]; return std::max({ tapeLenSec(v), vo.home[1], vo.loopE }); }   // host loop parameters are % of this: never 0, also on an empty tape                 // PAN fader −1 (L) … 0 (C) … +1 (R)
-    void userSetLoop(int v, double s, double e);    // brackets dragged by hand: G·REC records it (TAPE)
+    void userSetLoop(int v, double s, double e);
+    void ckLoop(VoiceCtl& vo, double s, double e);   // CLOCK loop move (Q grid, next Q tick, re-locked)
+    void ckLoopApply(VoiceCtl& vo);
+    double ckGridSec(const VoiceCtl& vo) const;
+    double lockedPosPub(int v, int h) const { return lockedPos(vc[v], h); }   // tests    // brackets dragged by hand: G·REC records it (TAPE)
     void homeLoop(VoiceCtl& vo);                     // back to the original loop (recorded / last dragged)
     void laneTimers();
     bool excluded(const VoiceCtl& vo, char k, bool clock) const;

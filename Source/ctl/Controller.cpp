@@ -126,7 +126,7 @@ void Controller::userAction(int v, Action a) {
 }
 void Controller::doAction(VoiceCtl& vo, const Action& a) {
     if (!a.k) { rateKey(vo, a.r); return; }
-    if (a.k == LOOP_K) { setLoop(vo.v, a.ls, a.le); return; }   // a recorded bracket move
+    if (a.k == LOOP_K) { if (mode == MODE_CLOCK) ckLoop(vo, a.ls, a.le); else setLoop(vo.v, a.ls, a.le); return; }   // a recorded bracket move
     runCommand(vo, a.k, a.up);
     if (a.up) return;
     if (a.k == 'M') vo.microOffAt = a.seq && vo.micro ? nowMs + 3000 : -1;              // sequencer: MICRO lasts at most 3 s
@@ -139,9 +139,12 @@ void Controller::setPan(int v, double pos) {
     vo.params[PR_PANR] = std::max(-1.0, std::min(1.0, vo.panPos + vo.panSpread)); sendParam(vo, PR_PANR);
 }
 void Controller::userSetLoop(int v, double s, double e) {
-    setLoop(v, s, e);
     VoiceCtl& vo = vc[v];
-    if (!vo.gs.rec || mode != MODE_TAPE) return;
+    if (mode == MODE_CLOCK) { ckLoop(vo, s, e); if (vo.ckLP) { s = vo.ckLS; e = vo.ckLE; } }   // on the Q grid, lands on the next Q tick
+    else setLoop(v, s, e);
+    if (!vo.gs.rec || mode == MODE_STOCH) return;
+    if (mode == MODE_CLOCK) { Action a; a.k = LOOP_K; a.ls = vo.ckLP ? vo.ckLS : vo.loopS; a.le = vo.ckLP ? vo.ckLE : vo.loopE;   // CLOCK: one event per grid step
+        if (a.ls != vo.pendLS || a.le != vo.pendLE) { vo.pendLS = a.ls; vo.pendLE = a.le; gestLog(vo, a); } return; }
     vo.pendLS = vo.loopS; vo.pendLE = vo.loopE;
     if (nowMs - vo.lastLoopLog >= 20) { Action a; a.k = LOOP_K; a.ls = vo.loopS; a.le = vo.loopE; gestLog(vo, a); vo.lastLoopLog = nowMs; vo.loopPend = false; }
     else vo.loopPend = true;                                  // logged when 20 ms have passed (the last position is never lost)
@@ -655,9 +658,25 @@ double Controller::nvTicks(const VoiceCtl& vo) const {
     const auto& c = vo.ck; double t = NOTE_W[c.nv] * BAR; if (c.dot) t *= 1.5; if (c.tri) t *= 2.0 / 3; return std::max(1.0, t);
 }
 // tape seconds per clock tick at rate 1: exact for bar-recorded loops (loop length / its ticks), else from the tempo
-double Controller::tpt(const VoiceCtl& vo) const {
-    const double L = vo.loopE - vo.loopS; const int bars = vo.loopBars ? vo.loopBars : vo.homeBars;
-    return bars ? L / (bars * BAR) : spt();
+double Controller::tpt(const VoiceCtl& vo) const {      // tape seconds per clock tick
+    if (vo.loopBars) return (vo.loopE - vo.loopS) / (vo.loopBars * BAR);
+    if (vo.homeBars) return (vo.home[1] - vo.home[0]) / (vo.homeBars * BAR);   // the original loop's own length (was: the current loop's — wrong after L / moves)
+    return spt();
+}
+// CLOCK: loop moves on the lane's Q grid (OFF: 1/16) counted from the tape start; they land on the next Q tick and the heads
+// jump to where they would be in the new loop at that song position (stays locked to Live). The original loop is kept: it
+// is the tape↔tempo reference.
+double Controller::ckGridSec(const VoiceCtl& vo) const { const int q = CK_QT[vo.ck.qi] ? CK_QT[vo.ck.qi] : PPQN / 4; return q * tpt(vo); }
+void Controller::ckLoop(VoiceCtl& vo, double s, double e) {
+    const double g = ckGridSec(vo);
+    if (g > 0) { s = std::max(0.0, std::round(s / g) * g); e = std::round(e / g) * g; if (e < s + g) e = s + g; while (e > MAX_LOOP + 1e-9) { e -= g; if (s > e - g) s = e - g; } }
+    vo.ckLS = s; vo.ckLE = e; vo.ckLP = true;
+    if (!clockOn() || !CK_QT[vo.ck.qi]) ckLoopApply(vo);
+}
+void Controller::ckLoopApply(VoiceCtl& vo) {
+    vo.ckLP = false;
+    setLoop(vo.v, vo.ckLS, vo.ckLE, true);
+    if (clockOn()) ckJump(vo);
 }
 // where the tape would be now if it had simply run in time since the song start (plus rotation)
 double Controller::lockedPos(const VoiceCtl& vo, int h) const {
@@ -803,6 +822,7 @@ void Controller::clockModeTick(int t) {
     if (mode != MODE_CLOCK) return;
     for (auto& vo : vc) {
         auto& c = vo.ck;
+        if (vo.ckLP && (!CK_QT[c.qi] || t % CK_QT[c.qi] == 0)) ckLoopApply(vo);
         if (c.nq && (!CK_QT[c.qi] || t % CK_QT[c.qi] == 0)) {
             const int n = c.nq; std::pair<char, bool> q[32]; for (int i = 0; i < n; i++) q[i] = c.q[(size_t)i]; c.nq = 0;
             for (int i = 0; i < n; i++) clockRun(vo, q[i].first, q[i].second);

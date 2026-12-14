@@ -50,7 +50,7 @@ struct UiVoice {
     double home[2], phase2[2], rate2[2], engLoop[2]; int loopBars, homeBars, seqI, seqN; bool seqPending; char queued[16], ckQueued[16]; uint32_t ovVersion;
     int ckNv, ckHalf, ckGlide, ckQi, ckPair; bool ckDot, ckTri, ckPitch, ckShuffle, ckRoll, ckFreeze, ckCombo; double ckPv[2]; uint32_t ckFlash[bxl::NUM_CK]; bool ckHeld[bxl::NUM_CK];
     double hr[2], loopS, loopE, phase, tapePk, out, env; double params[bxl::NUM_PARAMS]; uint32_t flash[bxl::NUM_COMMANDS];
-    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock; double panPos; bool gDub; double tapeLen;
+    bxl::TrigSeq trig; bool on; double beat; int oct; uint32_t exTape, exClock; double panPos; bool gDub; double tapeLen, qgrid;
 };
 struct UiState { bxl::TrigSeq dtrig; uint8_t leds[128]; bool dlyPage; bool gridOn; bxl::DlyState dly; int dlySnapHeld; UiVoice v[bxl::NV]; bool quant, hostPlaying, monOn; int mode; double bpm, ppq; int tick; float inPk, outPk; float pgLvl[64], pgFlash[64]; bool pgLatched[64]; };
 
@@ -83,6 +83,7 @@ public:
     UiState peekUi();
     juce::String cellsJson();
     double headPos(int v, int h) const { return voices[v] ? voices[v]->headPos(h) : 0; }   // tests
+    double lockedPosDbg(int v, int h) const { return ctl ? ctl->lockedPosPub(v, h) : 0; }   // tests
     // waveform overview for the UI: 2048 bins per head (max of 4), 16-bit, base64; empty if unchanged since `ver`
     juce::String overviewB64(int v, uint32_t& ver);                    // the playground's step names per cell (fixed per session)
     static constexpr int kStateVersion = bxlstate::kVersion;

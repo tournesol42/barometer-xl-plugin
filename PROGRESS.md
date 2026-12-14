@@ -196,6 +196,17 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   host-driven loop moves keep the original loop (keepHome) so the base does not shrink as they move. (TAPE without
   Live's clock records into the current loop window — the loop length is not set by the take.) Smoke: 126 checks.
 
+## Session 16 — CLOCK loop moves (2026-12-14)
+- CLOCK: every loop move — bracket drags, Shift+drag between them (now also in CLOCK), host Loop Start/End/Move,
+  G·REC playback — snaps to the lane's Q grid (OFF → 1/16) counted from the tape start, lands on the next Q tick
+  (ckLoop / ckLoopApply in clockModeTick) and the heads jump onto the locked timeline in the new loop (ckJump):
+  measured 0.000 ms from Live's song position. The original loop is kept (tape↔tempo reference). Replaces the old
+  Shift 1/4 magnet in CLOCK (the window snaps visibly to the Q grid; Shift shows its lines).
+- G·REC records bracket moves in CLOCK too (one event per grid step, on the clock grid).
+- Fix: tpt (tape seconds per tick) divided the CURRENT loop length by the ORIGINAL loop's bar count when the loop
+  differed from the original (L, host/CLOCK moves) → wrong timing. Now the original loop's own length.
+- Smoke: 131 checks.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

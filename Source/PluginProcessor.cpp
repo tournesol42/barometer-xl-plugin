@@ -177,7 +177,7 @@ void BarometerProcessor::apply(const Cmd& c) {
         case C_DIV: C.cycleDiv(v, (int)c.a); break;
         case C_PARAM: C.setParam(v, (int)c.a, c.b); break;
         case C_SETLOOP: C.userSetLoop(v, c.a, c.b); break;
-        case C_SETLOOP_SNAP: C.setLoopSnap(v, c.a, c.b); break;
+        case C_SETLOOP_SNAP: C.userSetLoop(v, c.a, c.b); break;   // (CLOCK drags now always snap to the lane's Q grid)
         case C_LANE_ON: C.laneOn(v, c.a > 0.5); break;
         case C_OCT: C.setOct(v, (int)std::lround(c.a)); break;
         case C_EX: C.toggleEx(v, c.a > 0.5, (int)std::lround(c.b)); break;
@@ -260,9 +260,16 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         switch (x) {
             case X_OCT: C.setOct(v, juce::roundToInt(val)); break;
             case X_SEND: C.dlySetSend(v, val); break;
-            case X_LS: if (L > 0.05) C.setLoop(v, std::min(val * L, vo.loopE - 0.05), vo.loopE, true); break;   // keepHome: the base of the % stays put
-            case X_LE: if (L > 0.05) C.setLoop(v, vo.loopS, std::max(val * L, vo.loopS + 0.05), true); break;
-            case X_MOVE: if (L > 0.05) { const double s0 = val * std::max(0.0, L - len); C.setLoop(v, s0, s0 + len, true); } break;
+            case X_LS: case X_LE: case X_MOVE: {
+                if (L <= 0.05) break;
+                const bool ck = C.mode == bxl::MODE_CLOCK;          // CLOCK: relative to a pending move, if any (several parameters in one block)
+                const double cs = ck && vo.ckLP ? vo.ckLS : vo.loopS, ce = ck && vo.ckLP ? vo.ckLE : vo.loopE, cl = ce - cs;
+                double ns = cs, ne = ce;
+                if (x == X_LS) ns = std::min(val * L, ce - 0.05);
+                else if (x == X_LE) ne = std::max(val * L, cs + 0.05);
+                else { ns = val * std::max(0.0, L - cl); ne = ns + cl; }
+                if (ck) C.ckLoop(vo, ns, ne); else C.setLoop(v, ns, ne, true);   // keepHome: the base of the % stays put
+                (void)len; break; }
         }
     }
     { const float fb = hostFb->get();
@@ -357,7 +364,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
-        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub; u.tapeLen = C.loopArea(v);   // (the loop area: what the host loop parameters are % of)
+        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub; u.qgrid = C.ckGridSec(vo); u.tapeLen = C.loopArea(v);   // (the loop area: what the host loop parameters are % of)
     }
     ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;

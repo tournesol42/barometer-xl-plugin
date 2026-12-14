@@ -8,7 +8,7 @@ def voice(i, mode):
     return {'p': i!=3, 'r': i==0, 'arm': 1 if i==1 else 0, 'thr': i==2, 'env': i==3, 'envLvl':0.5, 'micro': False, 'stut': False, 'grec': False, 'gplay': i==2, 'gq': True, 'gn': 3 if i==2 else 0,
       'glenT': 96, 'glen': 2000, 'div': 1, 'hl': 1, 'hrr': 0.5 if i==0 else 1, 'ls': 0, 'le': 4 if i==0 else 8, 'ph': 1.2, 'tape': 0.3, 'vo': 0.2,
       'params': [0.8,1,1,1,-0.5,0.5,0,0.1,0.05,-40,0.303,0.667], 'flash':[0]*12, 'armed': i!=2, 'pressure': 2, 'seq': i<2, 'seqStep': 'RESONANCE', 'seqI': 0, 'seqN': 2, 'seqPending': i==1,
-      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5, 'oct': [0, 1, -2, 0][i], 'exT': 6 if i == 0 else 0, 'exC': 0, 'pan': [0, 0.3, -1, 0][i], 'dub': False}
+      'home':[0, 4 if i==0 else 8], 'loopBars': 2 if i==0 else 0, 'homeBars': 2 if i==0 else 0, 'phase':[1.2+i*0.3, 1.5], 'rate':[1, 0.5], 'eloop':[0, 4 if i==0 else 8], 'queued':'', 'ckQueued':'', 'ck': ck, 'trig':[i==0, i % 3, i, -1], 'on': ON[i], 'beat': 0.5, 'oct': [0, 1, -2, 0][i], 'exT': 6 if i == 0 else 0, 'exC': 0, 'pan': [0, 0.3, -1, 0][i], 'dub': False, 'qgrid': 0.25}
 def ov():
     vals = [int(65535 * abs(math.sin(k / 40)) * (0.3 + 0.7 * ((k // 300) % 2))) for k in range(2048)]
     return base64.b64encode(struct.pack('<4096H', *(vals + vals[::-1]))).decode()

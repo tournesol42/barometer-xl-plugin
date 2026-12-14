@@ -257,12 +257,45 @@ int main() {
     cmd(2, C_SETLOOP, 0, 2); cmd(2, C_SETLOOP_SNAP, 0.13, 1.37); run(0.05); auto ua = p.readUi();
     check(std::abs(ua.v[2].loopS - 0.13) < 1e-9, "TAPE: Shift+drag not snapped");
     cmd(0, C_MODE, 2); run(0.05); cmd(2, C_SETLOOP, 0, 2); cmd(2, C_SETLOOP_SNAP, 0.13 + beat, 1.37 + 2 * beat); run(0.05); auto ub = p.readUi();
-    const double qs = ub.v[2].loopS / beat, qe = ub.v[2].loopE / beat;
-    std::printf("      snap: beat %.4f s, loop %.4f..%.4f s (%.3f..%.3f beats)\n", beat, ub.v[2].loopS, ub.v[2].loopE, qs, qe);
-    check(std::abs(qs - std::round(qs)) < 1e-6 && std::abs(qe - std::round(qe)) < 1e-6 && std::round(qs) == 1, "CLOCK: Shift+drag → both points on 1/4 steps");
+    const double g = ub.v[2].qgrid, qs = ub.v[2].loopS / g, qe = ub.v[2].loopE / g;     // the lane's Q grid (1/8 by default)
+    std::printf("      CLOCK drag: Q grid %.4f s (beat %.4f), loop %.4f..%.4f s (%.3f..%.3f steps)\n", g, beat, ub.v[2].loopS, ub.v[2].loopE, qs, qe);
+    check(std::abs(g - beat / 2) < 1e-9 && std::abs(qs - std::round(qs)) < 1e-6 && std::abs(qe - std::round(qe)) < 1e-6, "CLOCK: bracket drag → both points on the lane's Q grid (1/8)");
     cmd(2, C_SETLOOP_SNAP, 0.5 * beat + 0.01, 0.6 * beat); run(0.05); auto uc = p.readUi();
-    check(uc.v[2].loopE - uc.v[2].loopS > beat - 1e-6, "CLOCK: snapped loop is at least 1/4 long");
+    check(uc.v[2].loopE - uc.v[2].loopS > g - 1e-6, "CLOCK: a loop is at least one Q step long");
     cmd(0, C_MODE, 0); run(0.05); }
+  // ── CLOCK loop moves: Q grid, land on the next Q tick, heads re-locked; host loop params; Q OFF → 1/16 at once; G·REC ──
+  { BarometerProcessor k; FakeHead hk; k.setPlayHead(&hk); k.setPlayConfigDetails(2, 2, sr, B); k.prepareToPlay(sr, B);
+    juce::AudioBuffer<float> kb(2, B); juce::MidiBuffer km;
+    auto krun = [&](double secs) { for (int b = 0; b < (int)std::lround(secs * sr / B); b++) { for (int i = 0; i < B; i++) { const float v = 0.3f * (float)std::sin(i * 0.05); kb.setSample(0, i, v); kb.setSample(1, i, v); }
+        k.processBlock(kb, km); if (hk.playing) hk.ppq += B / sr * hk.bpm / 60; } };
+    auto kc = [&](int v, int type, double a = 0, double b = 0) { k.push({ v, type, a, b }); };
+    kc(0, C_MON, 0); kc(0, C_QUANT, 1); hk.ppq = 0.5; hk.playing = true; krun(0.05);
+    kc(0, C_REC_DOWN); kc(0, C_REC_UP); while (hk.ppq < 4 + 16) krun(B / sr); kc(0, C_REC_DOWN); kc(0, C_REC_UP); while (hk.ppq < 24.5) krun(B / sr);   // a 4-bar take
+    kc(0, C_MODE, 2); krun(0.2);
+    const double beat = 60 / hk.bpm; auto u = k.readUi(); const double g = u.v[0].qgrid;
+    std::printf("      CLOCK lane: loop %.3f-%.3f, Q grid %.4f\n", u.v[0].loopS, u.v[0].loopE, g);
+    while (std::fmod(hk.ppq, 0.5) < 0.1 || std::fmod(hk.ppq, 0.5) > 0.3) krun(B / sr);   // between two 1/8 ticks
+    kc(0, C_SETLOOP, 1.0 * beat + 0.03, 5.0 * beat - 0.02); krun(B / sr);
+    const auto u1 = k.readUi(); const bool waited = std::abs(u1.v[0].loopS - u.v[0].loopS) < 1e-9;
+    krun(0.3); const auto u2 = k.readUi();
+    check(waited && std::abs(u2.v[0].loopS - beat) < 1e-6 && std::abs(u2.v[0].loopE - 5 * beat) < 1e-6, "CLOCK drag: on the Q grid, lands on the next Q tick");
+    const double L2 = u2.v[0].loopE - u2.v[0].loopS, want = u2.v[0].loopS + std::fmod(hk.ppq * beat, L2);   // song position × tape per beat, in the new loop
+    const double err = (std::fmod(k.headPos(0, 0) - want + 1.5 * L2, L2) - 0.5 * L2) * 1000;
+    std::printf("      after the move: head vs locked timeline %.3f ms\n", err);
+    check(std::abs(err) < 0.5, "CLOCK loop move: heads stay locked to Live");
+    { for (auto* q : k.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(q)) if (r->paramID == "l1_loopmove") r->setValueNotifyingHost(r->convertTo0to1(0.37f)); }
+    krun(0.3); const auto u3 = k.readUi(); const double st = u3.v[0].loopS / g;
+    check(std::abs(st - std::round(st)) < 1e-6 && std::abs((u3.v[0].loopE - u3.v[0].loopS) - 4 * beat) < 1e-6, "CLOCK: host Loop Move on the Q grid, length kept");
+    for (int i = 0; i < 3; i++) kc(0, C_DIV, -1); krun(0.05); const auto u4 = k.readUi();                                   // Q OFF → 1/16, at once
+    kc(0, C_SETLOOP, 2.0 * beat + 0.05, 3.0 * beat); krun(B / sr); const auto u5 = k.readUi();
+    check(std::abs(u4.v[0].qgrid - beat / 4) < 1e-9 && std::abs(u5.v[0].loopS - 2.0 * beat) < 1e-6, "CLOCK Q OFF: 1/16 grid, at once");
+    for (int i = 0; i < 3; i++) kc(0, C_DIV, 1); krun(0.05);
+    // G·REC in CLOCK records a bracket move and plays it back
+    kc(0, C_SETLOOP, 0, 4 * beat); krun(0.3); kc(0, C_GREC); krun(0.3); kc(0, C_SETLOOP, 2 * beat, 6 * beat); krun(1.5); kc(0, C_GREC); krun(0.1);
+    kc(0, C_SETLOOP, 0, 4 * beat); krun(0.1);
+    bool back = false; for (int i = 0; i < 80; i++) { krun(0.05); const auto ug = k.readUi(); back |= std::abs(ug.v[0].loopS - 2 * beat) < 1e-6 && std::abs(ug.v[0].loopE - 6 * beat) < 1e-6; }
+    check(k.readUi().v[0].gPlay && back, "CLOCK: G·REC replays the bracket move");
+  }
   // ── CLOCK first take: the first transient survives; the take ends even if Live's playhead jumps back; OCT; STOCH trigger ──
   {
     BarometerProcessor k; FakeHead hk; k.setPlayHead(&hk); k.setPlayConfigDetails(2, 2, sr, B); k.prepareToPlay(sr, B);
