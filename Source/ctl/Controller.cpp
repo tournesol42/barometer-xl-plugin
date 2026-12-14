@@ -175,8 +175,9 @@ void Controller::runCommand(VoiceCtl& vo, char k, bool up) {
             const double sg = vo.hr[0] < 0 ? -1 : 1;
             setRates(vo, sg * BRATES[vo.bpos], sg * BRATES[vo.bpos]);
             break; }
-        case '!': {                                          // each head: 0.75 / 1 / 1.5 often (27 % each), 0.25 less (12 %), 0.5 rarely (7 %)
-            auto pick = [this]() { static const double W[5] = { 0.12, 0.07, 0.27, 0.27, 0.27 }; double r = rnd(); for (int i = 0; i < 4; i++) { if (r < W[i]) return BRATES[i]; r -= W[i]; } return BRATES[4]; };
+        case '!': {                                          // each head: 0.75 / 1 / 1.5 / 2 often (21 % each), 0.25 less (10 %), 0.5 rarely (6 %)
+            auto pick = [this]() { static const double R[6] = { 0.25, 0.5, 0.75, 1, 1.5, 2 }, W[6] = { 0.10, 0.06, 0.21, 0.21, 0.21, 0.21 };
+                                   double r = rnd(); for (int i = 0; i < 5; i++) { if (r < W[i]) return R[i]; r -= W[i]; } return R[5]; };
             const double a = pick(); setRates(vo, a, pick()); break; }
         case '1': homeLoop(vo); eng(vo).jump(-1, vo.loopS, vo.loopS); break;   // TO START: the original loop again, from its start
         case 'P': { const double a = ls + rnd() * (le - ls); eng(vo).jump(-1, a, ls + rnd() * (le - ls)); break; }

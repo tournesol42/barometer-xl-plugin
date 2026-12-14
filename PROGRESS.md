@@ -206,7 +206,7 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - Fix: tpt (tape seconds per tick) divided the CURRENT loop length by the ORIGINAL loop's bar count when the loop
   differed from the original (L, host/CLOCK moves) → wrong timing. Now the original loop's own length.
 - Smoke: 131 checks.
-- ! (random rates) now weighted per head: 0.75 / 1 / 1.5 at 27 % each, 0.25 at 12 %, 0.5 at 7 % (Tommy). $ unchanged.
+- ! (random rates) now weighted per head: 0.75 / 1 / 1.5 / 2 at 21 % each, 0.25 at 10 %, 0.5 at 6 % (Tommy; 2× added). $ unchanged.
   Smoke: 132 checks.
 
 ## After the trial month

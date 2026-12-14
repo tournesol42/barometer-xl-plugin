@@ -472,10 +472,11 @@ int main() {
       check(ul.v[1].oct == 1 && std::abs(ul.dly.sends[2] - 0.6) < 1e-6 && std::abs(ul.dly.fb[0] - 0.3) < 1e-6, "automation: OCT, delay send, delay feedback"); }
   }
   // ── ! : weighted rates (0.75 / 1 / 1.5 often, 0.25 less, 0.5 rarely) ──
-  { int n[5] = { 0 }; for (int i = 0; i < 1500; i++) { cmd(0, C_ACTION, '!'); run(2.0 * B / sr); for (int h = 0; h < 2; h++) { const double r = std::abs(p.readUi().v[0].hr[h]); for (int k = 0; k < 5; k++) if (std::abs(r - bxl::BRATES[k]) < 1e-9) n[k]++; } }
-    const double tot = n[0] + n[1] + n[2] + n[3] + n[4];
-    std::printf("      ! over %.0f picks: 0.25 %.1f%%  0.5 %.1f%%  0.75 %.1f%%  1 %.1f%%  1.5 %.1f%%\n", tot, 100 * n[0] / tot, 100 * n[1] / tot, 100 * n[2] / tot, 100 * n[3] / tot, 100 * n[4] / tot);
-    check(tot > 2900 && std::abs(n[0] / tot - 0.12) < 0.025 && std::abs(n[1] / tot - 0.07) < 0.02 && std::abs(n[2] / tot - 0.27) < 0.035 && std::abs(n[4] / tot - 0.27) < 0.035, "! picks with the set chances"); }
+  { static const double R[6] = { 0.25, 0.5, 0.75, 1, 1.5, 2 }; int n[6] = { 0 };
+    for (int i = 0; i < 1500; i++) { cmd(0, C_ACTION, '!'); run(2.0 * B / sr); for (int h = 0; h < 2; h++) { const double r = std::abs(p.readUi().v[0].hr[h]); for (int k = 0; k < 6; k++) if (std::abs(r - R[k]) < 1e-9) n[k]++; } }
+    const double tot = n[0] + n[1] + n[2] + n[3] + n[4] + n[5];
+    std::printf("      ! over %.0f picks: 0.25 %.1f%%  0.5 %.1f%%  0.75 %.1f%%  1 %.1f%%  1.5 %.1f%%  2 %.1f%%\n", tot, 100 * n[0] / tot, 100 * n[1] / tot, 100 * n[2] / tot, 100 * n[3] / tot, 100 * n[4] / tot, 100 * n[5] / tot);
+    check(tot > 2900 && std::abs(n[0] / tot - 0.10) < 0.025 && std::abs(n[1] / tot - 0.06) < 0.02 && std::abs(n[2] / tot - 0.21) < 0.03 && std::abs(n[5] / tot - 0.21) < 0.03, "! picks with the set chances"); }
   // ── MIDI command sequencer (notes from the chosen input fire the next command) ──
   { head.playing = false; cmd(0, C_MODE, 0); cmd(0, C_QUANT, 0); run(0.05);
     auto note = [&](int ch, bool on) { p.handleIncomingMidiMessage(nullptr, on ? juce::MidiMessage::noteOn(ch + 1, 60, (juce::uint8)100) : juce::MidiMessage::noteOff(ch + 1, 60)); run(0.02); };
