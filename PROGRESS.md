@@ -191,6 +191,10 @@ moves into the processor so the plugin runs with its window closed; the HTML int
   OCT / send: the host drives (UI → host only). Brackets / feedback: the UI command sets it exactly and the host
   parameter follows (echo value skipped once on the audio thread). Load: set from the saved set (loop % from the saved
   tape length). Engine-side loop changes (L, 1, G·REC playback) do not move the host parameters. Smoke: 124 checks.
+- Fix (Tommy: "after CLR HOLD the Barometer loop does not follow the parameters"): the % base was the recorded tape,
+  0 after CLR → ignored. Now the base is the loop area = max(recorded tape, original loop end, loop end), never 0;
+  host-driven loop moves keep the original loop (keepHome) so the base does not shrink as they move. (TAPE without
+  Live's clock records into the current loop window — the loop length is not set by the take.) Smoke: 126 checks.
 
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).

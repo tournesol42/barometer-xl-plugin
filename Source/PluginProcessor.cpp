@@ -256,13 +256,13 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         auto& ech = echoX[(size_t)v][(size_t)x]; const float e = ech.load();
         if (std::abs(val - e) < 1e-6f) { ech = std::numeric_limits<float>::quiet_NaN(); continue; }   // the UI's own move, already applied
         auto& vo = C.vc[v];
-        const double L = C.tapeLenSec(v), len = vo.loopE - vo.loopS;
+        const double L = C.loopArea(v), len = vo.loopE - vo.loopS;
         switch (x) {
             case X_OCT: C.setOct(v, juce::roundToInt(val)); break;
             case X_SEND: C.dlySetSend(v, val); break;
-            case X_LS: if (L > 0.05) C.setLoop(v, std::min(val * L, vo.loopE - 0.05), vo.loopE); break;
-            case X_LE: if (L > 0.05) C.setLoop(v, vo.loopS, std::max(val * L, vo.loopS + 0.05)); break;
-            case X_MOVE: if (L > 0.05) { const double s0 = val * std::max(0.0, L - len); C.setLoop(v, s0, s0 + len); } break;
+            case X_LS: if (L > 0.05) C.setLoop(v, std::min(val * L, vo.loopE - 0.05), vo.loopE, true); break;   // keepHome: the base of the % stays put
+            case X_LE: if (L > 0.05) C.setLoop(v, vo.loopS, std::max(val * L, vo.loopS + 0.05), true); break;
+            case X_MOVE: if (L > 0.05) { const double s0 = val * std::max(0.0, L - len); C.setLoop(v, s0, s0 + len, true); } break;
         }
     }
     { const float fb = hostFb->get();
@@ -357,7 +357,7 @@ void BarometerProcessor::publish(double bpm, double ppq) {
         const auto& c = vo.ck; u.ckNv = c.nv; u.ckHalf = c.half; u.ckGlide = c.glide; u.ckQi = c.qi; u.ckPair = c.pair; u.ckDot = c.dot; u.ckTri = c.tri;
         u.ckPitch = c.pitchOn; u.ckShuffle = c.shuffle; u.ckRoll = c.roll; u.ckFreeze = c.freezeOn; u.ckCombo = c.combo; u.ckPv[0] = c.pv[0]; u.ckPv[1] = c.pv[1];
         for (int k = 0; k < bxl::NUM_CK; k++) { u.ckFlash[k] = c.flash[k]; u.ckHeld[k] = c.held[(int)bxl::CLOCK_KEYS[k]]; }
-        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub; u.tapeLen = C.tapeLenSec(v);
+        u.trig = vo.trig; u.on = vo.on; u.beat = C.beatSec(v); u.oct = vo.oct; u.exTape = vo.exTape; u.exClock = vo.exClock; u.panPos = vo.panPos; u.gDub = vo.gs.dub; u.tapeLen = C.loopArea(v);   // (the loop area: what the host loop parameters are % of)
     }
     ui.dtrig = C.dtrig;
     ui.mode = C.mode; ui.dly = C.dly; C.gridLEDs(ui.leds); ui.dlyPage = C.dlyPage; ui.gridOn = grid && grid->connected;
@@ -443,6 +443,8 @@ void BarometerProcessor::setStateInformation(const void* data, int size) {
                 if (auto* sends = st["delay"]["sends"].getArray(); sends && v < sends->size()) setX(X_SEND, (double)(*sends)[v]);
                 double L = 0;                                       // the lane's recorded tape (from its saved FLAC)
                 for (int ci = 0; ci < t.getNumChildren(); ci++) { const auto tp = t.getChild(ci); if (tp.hasType("tape") && (int)tp["lane"] == v && (double)tp["sr"] > 0) L = (double)tp["len"] / (double)tp["sr"]; }
+                if (auto* hm = x["home"].getArray(); hm && hm->size() == 2) L = std::max(L, (double)(*hm)[1]);
+                if (auto* lp = x["loop"].getArray(); lp && lp->size() == 2) L = std::max(L, (double)(*lp)[1]);
                 if (auto* lp = x["loop"].getArray(); lp && lp->size() == 2 && L > 0.05) {
                     const double ls = (*lp)[0], le = (*lp)[1];
                     setX(X_LS, juce::jlimit(0.0, 1.0, ls / L)); setX(X_LE, juce::jlimit(0.0, 1.0, le / L));

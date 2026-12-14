@@ -429,6 +429,12 @@ int main() {
       check(std::abs(ul.v[0].loopE - L) < 1e-3 && std::abs((ul.v[0].loopE - ul.v[0].loopS) - 0.5 * L) < 1e-3, "automation: loop move keeps the length");
       x.setExtraFromUi(0, BarometerProcessor::X_LS, 0.1, true); x.push({ 0, C_SETLOOP, 0.1 * L, 0.6 * L }); xr(0.05); ul = x.readUi();
       check(std::abs(ul.v[0].loopS - 0.1 * L) < 1e-9 && std::abs(ul.v[0].loopE - 0.6 * L) < 1e-9, "bracket drag in the plugin: exact, the host parameter only follows");
+      x.push({ 0, C_CLR_NOW }); xr(0.05); const double La = x.readUi().v[0].tapeLen;   // CLR: empty tape, the loop parameters still work
+      setH("l1_loopstart", 0.2f); setH("l1_loopend", 0.4f); xr(0.05); ul = x.readUi();
+      std::printf("      after CLR: area %.3f s, loop %.3f-%.3f\n", La, ul.v[0].loopS, ul.v[0].loopE);
+      check(La > 1 && std::abs(ul.v[0].loopS - 0.2 * La) < 1e-3 && std::abs(ul.v[0].loopE - 0.4 * La) < 1e-3, "after CLR (empty tape) the loop parameters still move the brackets");
+      setH("l1_loopend", 0.9f); xr(0.05); ul = x.readUi();
+      check(std::abs(ul.v[0].loopE - 0.9 * La) < 1e-3 && std::abs(x.readUi().v[0].tapeLen - La) < 1e-9, "the % base stays put while the parameters move");
       setH("l2_oct", 1); setH("l3_send", 0.6f); setH("delay_feedback", 0.3f); xr(0.05); ul = x.readUi();
       check(ul.v[1].oct == 1 && std::abs(ul.dly.sends[2] - 0.6) < 1e-6 && std::abs(ul.dly.fb[0] - 0.3) < 1e-6, "automation: OCT, delay send, delay feedback"); }
   }
