@@ -209,6 +209,12 @@ moves into the processor so the plugin runs with its window closed; the HTML int
 - ! (random rates) now weighted per head: 0.75 / 1 / 1.5 / 2 at 21 % each, 0.25 at 10 %, 0.5 at 6 % (Tommy; 2× added). $ unchanged.
   Smoke: 132 checks.
 
+- Fix (2026-12-17, Tommy: "modulating Loop End and Loop Move → the loop becomes tiny"): Move used to set the start
+  (keeping the current length) and End an absolute end → End clamped to start+0.05 when Move had pushed the start past
+  it. Now the window is computed from all three: Start/End set it, Move shifts it ((Move − 0.5)·2·area; centre = no
+  shift, default 0.5, shown as ±s); at the edges it stops, length kept. A bracket drag (uiSetLoop: one path for the
+  editor and the tests) sets Start/End to the drag and Move to centre. Smoke: 134 checks.
+
 ## After the trial month
 - Lanes 1–4 on separate outputs (check Live's routing for audio-effect plugins first).
 - Generative sequencer for delay snapshots.

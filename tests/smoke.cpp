@@ -275,7 +275,7 @@ int main() {
     const double beat = 60 / hk.bpm; auto u = k.readUi(); const double g = u.v[0].qgrid;
     std::printf("      CLOCK lane: loop %.3f-%.3f, Q grid %.4f\n", u.v[0].loopS, u.v[0].loopE, g);
     while (std::fmod(hk.ppq, 0.5) < 0.1 || std::fmod(hk.ppq, 0.5) > 0.3) krun(B / sr);   // between two 1/8 ticks
-    kc(0, C_SETLOOP, 1.0 * beat + 0.03, 5.0 * beat - 0.02); krun(B / sr);
+    k.uiSetLoop(0, 1.0 * beat + 0.03, 5.0 * beat - 0.02); krun(B / sr);
     const auto u1 = k.readUi(); const bool waited = std::abs(u1.v[0].loopS - u.v[0].loopS) < 1e-9;
     krun(0.3); const auto u2 = k.readUi();
     check(waited && std::abs(u2.v[0].loopS - beat) < 1e-6 && std::abs(u2.v[0].loopE - 5 * beat) < 1e-6, "CLOCK drag: on the Q grid, lands on the next Q tick");
@@ -285,14 +285,14 @@ int main() {
     check(std::abs(err) < 0.5, "CLOCK loop move: heads stay locked to Live");
     { for (auto* q : k.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(q)) if (r->paramID == "l1_loopmove") r->setValueNotifyingHost(r->convertTo0to1(0.37f)); }
     krun(0.3); const auto u3 = k.readUi(); const double st = u3.v[0].loopS / g;
-    check(std::abs(st - std::round(st)) < 1e-6 && std::abs((u3.v[0].loopE - u3.v[0].loopS) - 4 * beat) < 1e-6, "CLOCK: host Loop Move on the Q grid, length kept");
+    check(std::abs(st - std::round(st)) < 1e-6 && std::abs((u3.v[0].loopE - u3.v[0].loopS) - 4 * beat) < 1e-6 && u3.v[0].loopS < u2.v[0].loopS, "CLOCK: host Loop Move on the Q grid, length kept");
     for (int i = 0; i < 3; i++) kc(0, C_DIV, -1); krun(0.05); const auto u4 = k.readUi();                                   // Q OFF → 1/16, at once
-    kc(0, C_SETLOOP, 2.0 * beat + 0.05, 3.0 * beat); krun(B / sr); const auto u5 = k.readUi();
+    k.uiSetLoop(0, 2.0 * beat + 0.05, 3.0 * beat); krun(B / sr); const auto u5 = k.readUi();
     check(std::abs(u4.v[0].qgrid - beat / 4) < 1e-9 && std::abs(u5.v[0].loopS - 2.0 * beat) < 1e-6, "CLOCK Q OFF: 1/16 grid, at once");
     for (int i = 0; i < 3; i++) kc(0, C_DIV, 1); krun(0.05);
     // G·REC in CLOCK records a bracket move and plays it back
-    kc(0, C_SETLOOP, 0, 4 * beat); krun(0.3); kc(0, C_GREC); krun(0.3); kc(0, C_SETLOOP, 2 * beat, 6 * beat); krun(1.5); kc(0, C_GREC); krun(0.1);
-    kc(0, C_SETLOOP, 0, 4 * beat); krun(0.1);
+    k.uiSetLoop(0, 0, 4 * beat); krun(0.3); kc(0, C_GREC); krun(0.3); k.uiSetLoop(0, 2 * beat, 6 * beat); krun(1.5); kc(0, C_GREC); krun(0.1);
+    k.uiSetLoop(0, 0, 4 * beat); krun(0.1);
     bool back = false; for (int i = 0; i < 80; i++) { krun(0.05); const auto ug = k.readUi(); back |= std::abs(ug.v[0].loopS - 2 * beat) < 1e-6 && std::abs(ug.v[0].loopE - 6 * beat) < 1e-6; }
     check(k.readUi().v[0].gPlay && back, "CLOCK: G·REC replays the bracket move");
   }
@@ -460,9 +460,19 @@ int main() {
       check(L > 3 && std::abs(ul.v[0].loopS - 0.25 * L) < 1e-3 && std::abs(ul.v[0].loopE - 0.75 * L) < 1e-3, "automation: loop start / end (% of the tape)");
       setH("l1_loopmove", 1.0f); xr(0.05); ul = x.readUi();
       check(std::abs(ul.v[0].loopE - L) < 1e-3 && std::abs((ul.v[0].loopE - ul.v[0].loopS) - 0.5 * L) < 1e-3, "automation: loop move keeps the length");
-      x.setExtraFromUi(0, BarometerProcessor::X_LS, 0.1, true); x.push({ 0, C_SETLOOP, 0.1 * L, 0.6 * L }); xr(0.05); ul = x.readUi();
+      { bool ok = true; double minLen = 1e9;                          // End and Move modulated together: the window never collapses
+        for (int i = 0; i < 60; i++) { setH("l1_loopend", 0.4f + 0.5f * (float)std::sin(i * 0.37) * 0.5f + 0.25f); setH("l1_loopmove", 0.5f + 0.5f * (float)std::sin(i * 0.23 + 1));
+          xr(0.02); const auto um = x.readUi(); const double wl = um.v[0].loopE - um.v[0].loopS; minLen = std::min(minLen, wl);
+          ok &= um.v[0].loopS >= -1e-9 && um.v[0].loopE <= um.v[0].tapeLen + 1e-6; }
+        std::printf("      End + Move modulated: shortest window %.3f s\n", minLen);
+        check(ok && minLen > 0.1 * L, "End + Move together: Move shifts the Start/End window, no collapse");
+        setH("l1_loopstart", 0.25f); setH("l1_loopend", 0.5f); setH("l1_loopmove", 0.5f); xr(0.05); const auto uc = x.readUi();
+        setH("l1_loopmove", 0.6f); xr(0.05); const auto ud = x.readUi();
+        check(std::abs(uc.v[0].loopS - 0.25 * L) < 1e-3 && std::abs(ud.v[0].loopS - (0.25 + 0.2) * L) < 1e-3 && std::abs((ud.v[0].loopE - ud.v[0].loopS) - 0.25 * L) < 1e-3,
+              "Move centre = no shift; +10 % → the window +20 % of the area"); }
+      x.uiSetLoop(0, 0.1 * L, 0.6 * L); xr(0.05); ul = x.readUi();
       check(std::abs(ul.v[0].loopS - 0.1 * L) < 1e-9 && std::abs(ul.v[0].loopE - 0.6 * L) < 1e-9, "bracket drag in the plugin: exact, the host parameter only follows");
-      x.push({ 0, C_CLR_NOW }); xr(0.05); const double La = x.readUi().v[0].tapeLen;   // CLR: empty tape, the loop parameters still work
+      x.push({ 0, C_CLR_NOW }); setH("l1_loopmove", 0.5f); xr(0.05); const double La = x.readUi().v[0].tapeLen;   // CLR: empty tape, the loop parameters still work
       setH("l1_loopstart", 0.2f); setH("l1_loopend", 0.4f); xr(0.05); ul = x.readUi();
       std::printf("      after CLR: area %.3f s, loop %.3f-%.3f\n", La, ul.v[0].loopS, ul.v[0].loopE);
       check(La > 1 && std::abs(ul.v[0].loopS - 0.2 * La) < 1e-3 && std::abs(ul.v[0].loopE - 0.4 * La) < 1e-3, "after CLR (empty tape) the loop parameters still move the brackets");

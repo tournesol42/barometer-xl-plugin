@@ -18,14 +18,7 @@ BarometerEditor::BarometerEditor(BarometerProcessor& p) : AudioProcessorEditor(&
             if (c.type == C_OCT) { proc.setExtraFromUi(c.voice, BarometerProcessor::X_OCT, c.a, false); return; }
             if (c.type == C_SEND) { proc.setExtraFromUi(c.voice, BarometerProcessor::X_SEND, c.a, false); return; }
             if (c.type == C_DLY_FB && c.voice == 0) proc.setFbFromUi(c.a);                 // the command still sets L/R exactly
-            if (c.type == C_SETLOOP && c.voice >= 0 && c.voice < bxl::NV) {                  // brackets dragged: the loop parameters follow
-                const auto u = proc.peekUi(); const double L = u.v[c.voice].tapeLen, len = c.b - c.a;
-                if (L > 0.05) {
-                    proc.setExtraFromUi(c.voice, BarometerProcessor::X_LS, juce::jlimit(0.0, 1.0, c.a / L), true);
-                    proc.setExtraFromUi(c.voice, BarometerProcessor::X_LE, juce::jlimit(0.0, 1.0, c.b / L), true);
-                    if (L - len > 1e-6) proc.setExtraFromUi(c.voice, BarometerProcessor::X_MOVE, juce::jlimit(0.0, 1.0, c.a / (L - len)), true);
-                }
-            }
+            if (c.type == C_SETLOOP) { proc.uiSetLoop(c.voice, c.a, c.b); return; }   // brackets dragged: exact, the loop parameters follow
             proc.push(c);
         })
         .withEventListener("trigIn", [this](juce::var v) { proc.setTrigInput(v.getProperty("name", "").toString()); })

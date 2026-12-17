@@ -42,8 +42,8 @@ BarometerProcessor::BarometerProcessor()
         auto loopTxt = [this, v](bool move) { return [this, v, move](float x, int) {
             const auto u = peekUi(); const double len = u.v[v].tapeLen;
             if (len <= 0.05) return juce::String(x * 100, 0) + " %";
-            const double secs = move ? x * std::max(0.0, len - (u.v[v].loopE - u.v[v].loopS)) : x * len;
-            return juce::String(secs, 2) + " s"; }; };
+            if (move) { const double o = (x - 0.5) * 2 * len; return std::abs(o) < 0.005 ? juce::String("0.00 s") : (o > 0 ? "+" : "-") + juce::String(std::abs(o), 2) + " s"; }
+            return juce::String(x * len, 2) + " s"; }; };
         auto* po = new juce::AudioParameterInt(juce::ParameterID{ id + "oct", 1 }, L + "Oct", -2, 2, 0,
                         juce::AudioParameterIntAttributes().withStringFromValueFunction([](int x, int) { return x > 0 ? "+" + juce::String(x) : juce::String(x); }));
         auto* ps = new juce::AudioParameterFloat(juce::ParameterID{ id + "send", 1 }, L + "Delay Send", juce::NormalisableRange<float>(0, 1), 0,
@@ -52,7 +52,7 @@ BarometerProcessor::BarometerProcessor()
                         juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(false)));
         auto* ple = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopend", 1 }, L + "Loop End", juce::NormalisableRange<float>(0, 1), 1,
                         juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(false)));
-        auto* pmv = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopmove", 1 }, L + "Loop Move", juce::NormalisableRange<float>(0, 1), 0,
+        auto* pmv = new juce::AudioParameterFloat(juce::ParameterID{ id + "loopmove", 1 }, L + "Loop Move", juce::NormalisableRange<float>(0, 1), 0.5f,
                         juce::AudioParameterFloatAttributes().withStringFromValueFunction(loopTxt(true)));
         juce::RangedAudioParameter* ps5[NX] = { po, ps, pls, ple, pmv };
         for (int x = 0; x < NX; x++) { addParameter(ps5[x]); hostX[(size_t)v][(size_t)x] = ps5[x]; lastX[(size_t)v][(size_t)x] = std::numeric_limits<float>::quiet_NaN(); echoX[(size_t)v][(size_t)x] = std::numeric_limits<float>::quiet_NaN(); }
@@ -73,6 +73,16 @@ void BarometerProcessor::setExtraFromUi(int v, int x, double value, bool echo) {
     const float real = p->convertFrom0to1(p->convertTo0to1((float)value));
     if (echo) echoX[(size_t)v][(size_t)x] = real;
     touch(p, gestEndX[(size_t)v][(size_t)x], p->convertTo0to1((float)value));
+}
+void BarometerProcessor::uiSetLoop(int v, double s, double e) {
+    if (v < 0 || v >= bxl::NV) return;
+    const double L = peekUi().v[v].tapeLen;
+    if (L > 0.05) {
+        setExtraFromUi(v, X_LS, juce::jlimit(0.0, 1.0, s / L), true);
+        setExtraFromUi(v, X_LE, juce::jlimit(0.0, 1.0, e / L), true);
+        setExtraFromUi(v, X_MOVE, 0.5, true);                 // the drag sets the window itself: no shift
+    }
+    push({ v, C_SETLOOP, s, e });
 }
 void BarometerProcessor::setFbFromUi(double value) { echoFb = (float)value; touch(hostFb, gestEndFb, hostFb->convertTo0to1((float)value)); }
 int BarometerProcessor::hostIndexOfParam(int pid) {
@@ -261,14 +271,17 @@ void BarometerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             case X_OCT: C.setOct(v, juce::roundToInt(val)); break;
             case X_SEND: C.dlySetSend(v, val); break;
             case X_LS: case X_LE: case X_MOVE: {
+                // Start / End set the window, Move shifts it (centre = no shift, ±1 loop area). Computed from all three, so
+                // modulating them together can never collapse the loop; at the tape's edges the window stops (length kept).
                 if (L <= 0.05) break;
-                const bool ck = C.mode == bxl::MODE_CLOCK;          // CLOCK: relative to a pending move, if any (several parameters in one block)
-                const double cs = ck && vo.ckLP ? vo.ckLS : vo.loopS, ce = ck && vo.ckLP ? vo.ckLE : vo.loopE, cl = ce - cs;
-                double ns = cs, ne = ce;
-                if (x == X_LS) ns = std::min(val * L, ce - 0.05);
-                else if (x == X_LE) ne = std::max(val * L, cs + 0.05);
-                else { ns = val * std::max(0.0, L - cl); ne = ns + cl; }
-                if (ck) C.ckLoop(vo, ns, ne); else C.setLoop(v, ns, ne, true);   // keepHome: the base of the % stays put
+                auto pv = [&](int k) { auto* q = hostX[(size_t)v][(size_t)k]; return (double)q->convertFrom0to1(q->getValue()); };
+                double S = pv(X_LS) * L, E = pv(X_LE) * L;
+                if (E < S) std::swap(S, E);
+                if (E - S < 0.05) E = std::min(L, S + 0.05), S = E - 0.05;
+                const double off = (pv(X_MOVE) - 0.5) * 2 * L, wl = E - S;
+                double ns = std::max(0.0, std::min(L - wl, S + off));
+                const double ne = ns + wl;
+                if (C.mode == bxl::MODE_CLOCK) C.ckLoop(vo, ns, ne); else C.setLoop(v, ns, ne, true);   // keepHome: the base of the % stays put
                 (void)len; break; }
         }
     }
@@ -454,8 +467,7 @@ void BarometerProcessor::setStateInformation(const void* data, int size) {
                 if (auto* lp = x["loop"].getArray(); lp && lp->size() == 2) L = std::max(L, (double)(*lp)[1]);
                 if (auto* lp = x["loop"].getArray(); lp && lp->size() == 2 && L > 0.05) {
                     const double ls = (*lp)[0], le = (*lp)[1];
-                    setX(X_LS, juce::jlimit(0.0, 1.0, ls / L)); setX(X_LE, juce::jlimit(0.0, 1.0, le / L));
-                    if (L - (le - ls) > 1e-6) setX(X_MOVE, juce::jlimit(0.0, 1.0, ls / (L - (le - ls))));
+                    setX(X_LS, juce::jlimit(0.0, 1.0, ls / L)); setX(X_LE, juce::jlimit(0.0, 1.0, le / L)); setX(X_MOVE, 0.5);   // Move centred: no shift
                 }
             }
         if (auto* fb = st["delay"]["fb"].getArray(); fb && fb->size() == 2) hostFb->setValueNotifyingHost(hostFb->convertTo0to1((float)(double)(*fb)[0]));

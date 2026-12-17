@@ -140,6 +140,7 @@ public:
     juce::AudioParameterFloat* hostFb = nullptr; float lastFb = 0; std::atomic<float> echoFb{ -1 }; double gestEndFb = 0;
     void setExtraFromUi(int v, int x, double value, bool echo);   // OCT / send: the host drives; loop: the command drives, the host follows
     void setFbFromUi(double value);
+    void uiSetLoop(int v, double s, double e);          // a bracket drag in the plugin: the command (exact, G·REC) + Loop Start/End follow, Move to centre
     void touch(juce::RangedAudioParameter* p, double& gestEnd, float norm);
     void endUiGestures();                                // called by the editor timer
     static int hostIndexOfParam(int pid);                // PARAMS index → host slot (-1: not a host parameter)
